@@ -432,10 +432,10 @@ type treeScene struct {
 }
 
 func newTreeScene(isWidget bool, initialZoom float64, se *soundEngine) *treeScene {
-	zMin, zMax, defZ := 0.72, 1.48, 1.0
+	zMin, zMax, defZ := 0.56, 1.48, 0.76
 	snow := 150.0
 	if isWidget {
-		zMin, zMax, defZ = 0.80, 1.34, 1.06
+		zMin, zMax, defZ = 0.66, 1.34, 0.88
 		snow = 44.0
 	}
 	z := defZ
@@ -1372,7 +1372,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	w, h := float64(r.W), float64(r.H)
 	ox, oy := float64(r.X), float64(r.Y)
 	cx := ox + w*0.5
-	cy := oy + h*0.50
+	cy := oy + h*0.49
 	fov := min(w, h) * 1.04
 	glowMode := blendAdditive
 	if s.isWidget {

@@ -38,7 +38,7 @@ const (
 	widgetMargin     = 24
 	minWidgetScale   = 0.75
 	maxWidgetScale   = 1.50
-	minTreeZoom      = 0.72
+	minTreeZoom      = 0.56
 	maxTreeZoom      = 1.48
 )
 
