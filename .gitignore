@@ -1,0 +1,14 @@
+# Dependencies & caches
+node_modules/
+.cache/
+.mygo/
+
+# Build outputs
+dist/
+build/
+*.exe
+
+# Demo media & OS files
+*.mp4
+.DS_Store
+Thumbs.db

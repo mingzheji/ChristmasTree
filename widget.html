@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Christmas Tree Widget</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    .widget-shell {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      background: transparent;
+      border-radius: 20px;
+      overflow: hidden;
+    }
+
+    .widget-shell::after {
+      content: "";
+      position: fixed;
+      inset: 3px;
+      border-radius: 18px;
+      border: 1.5px solid rgba(253, 230, 138, 0);
+      box-shadow: inset 0 0 0 rgba(253, 230, 138, 0);
+      pointer-events: none;
+      z-index: 25;
+      transition: border-color 0.25s ease, box-shadow 0.25s ease, opacity 0.25s ease;
+      opacity: 0;
+    }
+
+    .widget-shell.pulse-gold::after {
+      opacity: 1;
+      border-color: rgba(253, 230, 138, 0.55);
+      box-shadow: inset 0 0 22px rgba(253, 230, 138, 0.16);
+    }
+
+    .widget-shell.pulse-cyan::after {
+      opacity: 1;
+      border-color: rgba(125, 211, 252, 0.62);
+      box-shadow: inset 0 0 24px rgba(56, 189, 248, 0.2);
+    }
+
+    #canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: transparent;
+      cursor: grab;
+    }
+
+    #canvas:active {
+      cursor: grabbing;
+    }
+
+    .widget-toolbar {
+      position: fixed;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-6px);
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      padding: 4px 7px;
+      border-radius: 999px;
+      background: rgba(8, 12, 26, 0.86);
+      border: 1px solid rgba(255, 245, 225, 0.24);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+      max-width: calc(100vw - 12px);
+    }
+
+    .widget-shell:hover .widget-toolbar {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    body.is-ghost .widget-toolbar {
+      display: none !important;
+    }
+
+    .unghost-btn {
+      display: none;
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      width: 84px;
+      height: 28px;
+      z-index: 30;
+      border-radius: 999px;
+      border: 1px solid rgba(253, 230, 138, 0.5);
+      background: rgba(8, 12, 26, 0.78);
+      color: #fde68a;
+      font-size: 11px;
+      cursor: pointer;
+      opacity: 0.55;
+      transition: opacity 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+      --app-region: no-drag;
+      -webkit-app-region: no-drag;
+    }
+
+    .unghost-btn:hover {
+      opacity: 1;
+      background: rgba(8, 12, 26, 0.94);
+      color: #ffffff;
+      box-shadow: 0 0 14px rgba(253, 230, 138, 0.35);
+    }
+
+    body.is-ghost .unghost-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .drag-handle {
+      --app-region: drag;
+      -webkit-app-region: drag;
+      padding: 4px 6px;
+      font-size: 11px;
+      color: rgba(253, 230, 138, 0.92);
+      cursor: move;
+      letter-spacing: 0.5px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .tool-btn {
+      --app-region: no-drag;
+      -webkit-app-region: no-drag;
+      padding: 4px 7px;
+      border-radius: 999px;
+      border: 0;
+      background: transparent;
+      color: rgba(241, 245, 249, 0.88);
+      font-size: 11px;
+      cursor: pointer;
+      transition: background 0.18s ease, color 0.18s ease;
+      white-space: nowrap;
+    }
+
+    .tool-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+    }
+
+    .tool-sep {
+      width: 1px;
+      height: 12px;
+      background: rgba(255, 255, 255, 0.18);
+      flex-shrink: 0;
+    }
+
+    .widget-toast {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%) translateY(8px) scale(0.95);
+      z-index: 35;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(8, 12, 26, 0.88);
+      border: 1px solid rgba(253, 230, 138, 0.44);
+      color: #fff8e7;
+      font-size: 11px;
+      letter-spacing: 0.3px;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease, transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+      white-space: nowrap;
+      max-width: calc(100vw - 20px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .widget-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+
+    .widget-toast .toast-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #fde68a;
+      flex-shrink: 0;
+      box-shadow: 0 0 8px rgba(253, 230, 138, 0.85);
+    }
+
+    .widget-toast.is-cyan {
+      border-color: rgba(125, 211, 252, 0.52);
+    }
+
+    .widget-toast.is-cyan .toast-dot {
+      background: #7dd3fc;
+      box-shadow: 0 0 8px rgba(125, 211, 252, 0.9);
+    }
+  </style>
+</head>
+<body>
+  <div class="widget-shell" id="widget-shell">
+    <div class="widget-toolbar">
+      <span class="drag-handle" title="按住拖动挂件位置（自动记忆跨屏坐标与缩放）">⠿</span>
+      <span class="tool-sep"></span>
+      <button class="tool-btn" id="btn-theme" title="循环切换配色氛围 (C)">换色</button>
+      <button class="tool-btn" id="btn-replay" title="重播螺旋星尘汇聚动画与音效 (R)">重播</button>
+      <button class="tool-btn" id="btn-scale" title="切换挂件尺寸比例（85% / 100% / 125%，并自动记忆）">100%</button>
+      <button class="tool-btn" id="btn-ghost" title="开启鼠标穿透并自动进入低功耗节能 (Alt+Shift+T)">穿透</button>
+      <button class="tool-btn" id="btn-expand" title="展开完整主窗口 (Alt+Shift+P)">主窗口</button>
+    </div>
+
+    <button class="unghost-btn" id="btn-unghost" title="取消鼠标穿透，恢复完整交互 (Alt+Shift+T)">取消穿透</button>
+
+    <div class="widget-toast" id="widget-toast" aria-live="polite">
+      <span class="toast-dot"></span>
+      <span id="widget-toast-text"></span>
+    </div>
+
+    <canvas id="canvas"></canvas>
+  </div>
+  <script type="module" src="/src/widget.ts"></script>
+</body>
+</html>

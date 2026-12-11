@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Christmas Tree</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #030612;
+      font-family: "Cormorant Garamond", "Georgia", "PingFang SC", "Microsoft YaHei", serif;
+      color: #f6f2ea;
+    }
+
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: grab;
+    }
+
+    canvas:active {
+      cursor: grabbing;
+    }
+
+    .title-overlay {
+      position: fixed;
+      bottom: 26px;
+      left: 50%;
+      transform: translateX(-50%);
+      text-align: center;
+      pointer-events: none;
+      z-index: 5;
+      transition: opacity 0.6s ease;
+    }
+
+    .title-overlay h1 {
+      font-size: clamp(22px, 3vw, 38px);
+      font-weight: 300;
+      letter-spacing: 10px;
+      background: linear-gradient(90deg, #f6e2b3 0%, #ffffff 38%, #fde3a7 66%, #f6e2b3 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      text-shadow: 0 0 22px rgba(255, 224, 150, 0.25);
+    }
+
+    .title-overlay p {
+      margin-top: 7px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+      font-size: 11px;
+      letter-spacing: 5px;
+      color: rgba(235, 228, 215, 0.52);
+      text-transform: uppercase;
+    }
+
+    .desktop-bar {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 8px;
+      border-radius: 999px;
+      background: rgba(8, 12, 26, 0.78);
+      border: 1px solid rgba(255, 245, 225, 0.18);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+      transition: background 0.22s ease;
+    }
+
+    .desktop-bar:hover {
+      background: rgba(10, 16, 36, 0.92);
+    }
+
+    .bar-btn {
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #fde68a;
+      font-size: 12px;
+      letter-spacing: 0.4px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      white-space: nowrap;
+    }
+
+    .bar-btn:hover {
+      background: rgba(255, 245, 225, 0.14);
+      color: #ffffff;
+    }
+
+    .top-bar {
+      position: fixed;
+      top: 18px;
+      right: 20px;
+      z-index: 12;
+      display: flex;
+      gap: 10px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+    }
+
+    .pill-btn {
+      padding: 8px 15px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 245, 225, 0.18);
+      background: rgba(8, 12, 26, 0.76);
+      color: rgba(244, 240, 232, 0.88);
+      font-size: 12px;
+      letter-spacing: 0.5px;
+      cursor: pointer;
+      transition: all 0.22s ease;
+    }
+
+    .pill-btn:hover {
+      background: rgba(255, 245, 225, 0.16);
+      border-color: rgba(255, 235, 190, 0.45);
+      color: #ffffff;
+    }
+
+    .pill-btn.active {
+      background: linear-gradient(135deg, rgba(251, 211, 141, 0.3), rgba(167, 139, 250, 0.26));
+      border-color: rgba(253, 224, 148, 0.65);
+      color: #fff8e7;
+      box-shadow: 0 0 16px rgba(253, 224, 148, 0.22);
+    }
+
+    .hud {
+      position: fixed;
+      top: 18px;
+      left: 20px;
+      z-index: 10;
+      width: 256px;
+      padding: 16px 18px;
+      border-radius: 18px;
+      background: rgba(8, 12, 26, 0.78);
+      border: 1px solid rgba(255, 245, 225, 0.14);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+      transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease;
+    }
+
+    .hud.hidden {
+      transform: translateX(-290px);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .hud-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .hud-title {
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: 1.5px;
+      background: linear-gradient(90deg, #fde68a, #fffbeb);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .fps-badge {
+      font-size: 10px;
+      font-family: Consolas, monospace;
+      color: rgba(253, 230, 138, 0.85);
+      background: rgba(253, 230, 138, 0.1);
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid rgba(253, 230, 138, 0.24);
+    }
+
+    .section-label {
+      font-size: 11px;
+      color: rgba(226, 232, 240, 0.62);
+      margin: 12px 0 7px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .btn-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+    }
+
+    .btn {
+      padding: 7px 9px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.05);
+      color: rgba(241, 245, 249, 0.88);
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 240, 200, 0.35);
+    }
+
+    .btn.active {
+      background: linear-gradient(135deg, rgba(251, 211, 141, 0.3), rgba(147, 197, 253, 0.24));
+      border-color: rgba(253, 230, 138, 0.65);
+      color: #ffffff;
+    }
+
+    .palette-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    .swatch {
+      flex: 1;
+      height: 24px;
+      border-radius: 9px;
+      border: 1.5px solid rgba(255, 255, 255, 0.2);
+      cursor: pointer;
+      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .swatch:hover {
+      transform: translateY(-2px);
+    }
+
+    .swatch.active {
+      border-color: #ffffff;
+      box-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: #f6d38b;
+      cursor: pointer;
+      height: 3px;
+    }
+
+    .tips {
+      margin-top: 13px;
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      font-size: 11px;
+      line-height: 1.65;
+      color: rgba(203, 213, 225, 0.62);
+    }
+
+    .status-toast {
+      position: fixed;
+      top: 66px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-8px) scale(0.96);
+      z-index: 40;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(10, 15, 34, 0.88);
+      border: 1px solid rgba(253, 224, 148, 0.4);
+      color: #fff8e7;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+      font-size: 12px;
+      letter-spacing: 0.4px;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease, transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+      white-space: nowrap;
+    }
+
+    .status-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0) scale(1);
+    }
+
+    .status-toast .toast-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #fde68a;
+      box-shadow: 0 0 8px rgba(253, 230, 138, 0.85);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+
+  <div class="desktop-bar">
+    <button class="bar-btn" id="btn-pin" title="隐藏主窗口，常驻到桌面挂件 (Alt+Shift+P · 鼠标穿透 Alt+Shift+T)">✦ 常驻桌面</button>
+  </div>
+
+  <div class="top-bar">
+    <button class="pill-btn active" id="sfxBtn" title="开关粒子汇聚成圣诞树时的星尘音效 (S)">✦ 汇聚音效：开</button>
+    <button class="pill-btn" id="musicBtn" title="开关圣诞八音盒旋律 (M)">♪ 八音盒：关</button>
+    <button class="pill-btn" id="toggleUiBtn" title="显示或隐藏左侧控制面板 (H)">隐藏面板 (H)</button>
+  </div>
+
+  <div class="hud" id="hud">
+    <div class="hud-header">
+      <div class="hud-title">星尘梦境 · 圣诞树</div>
+      <div class="fps-badge" id="fpsBadge">60 FPS</div>
+    </div>
+
+    <div class="section-label"><span>星尘动画</span></div>
+    <div class="btn-grid">
+      <button class="btn active" id="gatherBtn" title="重播螺旋盘旋汇聚动画与音效 (R)">螺旋盘旋复原</button>
+      <button class="btn" id="scatterBtn" title="将圣诞树粒子散开为银河星云">化作银河星云</button>
+    </div>
+
+    <div class="section-label"><span>梦境氛围</span><span style="opacity:0.75">快捷键 C</span></div>
+    <div class="palette-row" id="paletteRow">
+      <div class="swatch active" data-theme="champagne" title="流金梦境 (C 轮换)" style="background: linear-gradient(135deg, #fff9e6, #f5c36c, #5eead4);"></div>
+      <div class="swatch" data-theme="midnight" title="午夜蓝星 (C 轮换)" style="background: linear-gradient(135deg, #ffffff, #60a5fa, #1d4ed8);"></div>
+      <div class="swatch" data-theme="aurora" title="极光幻境 (C 轮换)" style="background: linear-gradient(135deg, #e0f2fe, #67e8f9, #c084fc);"></div>
+      <div class="swatch" data-theme="sakura" title="玫瑰星海 (C 轮换)" style="background: linear-gradient(135deg, #fff1f2, #fda4af, #fde68a);"></div>
+      <div class="swatch" data-theme="emerald" title="月光森境 (C 轮换)" style="background: linear-gradient(135deg, #a7f3d0, #10b981, #fde047);"></div>
+    </div>
+
+    <div class="section-label">
+      <span>旋转韵律</span>
+      <span id="speedVal">1.0x</span>
+    </div>
+    <input type="range" id="speedSlider" min="0" max="2.2" step="0.1" value="1.0" />
+
+    <div class="section-label">
+      <span>漫天雪舞</span>
+      <span id="snowVal">150</span>
+    </div>
+    <input type="range" id="snowSlider" min="0" max="340" step="20" value="150" />
+
+    <div class="btn-grid" style="margin-top: 12px;">
+      <button class="btn" id="pauseBtn" title="暂停或继续动画 (Space)">暂停 (Space)</button>
+      <button class="btn" id="fullBtn" title="切换全屏沉浸模式 (F)">全屏 (F)</button>
+    </div>
+
+    <div class="tips">
+      • 拖拽画面：360° 丝滑惯性环绕 · 双击 / <b>0</b> 复位<br />
+      • 单击画面：绽放柔光星花 · 滚轮限位缩放<br />
+      • <b>C</b> 换色 · <b>R</b> 重播 · <b>S</b> 音效 · <b>M</b> 八音盒<br />
+      • <b>Space</b> 暂停 · <b>H</b> 面板 · <b>F</b> 全屏 · <b>Alt+Shift+P</b> 挂件
+    </div>
+  </div>
+
+  <div class="status-toast" id="status-toast" aria-live="polite">
+    <span class="toast-dot"></span>
+    <span id="status-toast-text"></span>
+  </div>
+
+  <div class="title-overlay">
+    <h1>MERRY CHRISTMAS</h1>
+    <p>Stardust &amp; Winter Light</p>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
