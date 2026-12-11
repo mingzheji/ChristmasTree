@@ -367,6 +367,7 @@ func (c *AppController) createMainWindow() (*mygo.Window, *mainViewState) {
 		Height:          780,
 		MinWidth:        800,
 		MinHeight:       560,
+		FullScreen:      true,
 		BackgroundColor: "#030612",
 		StateKey:        "main",
 		Content:         ui.View(mv.view),
@@ -375,6 +376,8 @@ func (c *AppController) createMainWindow() (*mygo.Window, *mainViewState) {
 	if len(icon) > 0 {
 		_ = win.SetIcon(icon)
 	}
+	// 无论历史 window-state.json 记录为何，打开主窗口始终直接进入沉浸全屏（按 F / Esc 可随时退出）
+	win.SetFullScreen(true)
 
 	win.OnMinimize(func() {
 		c.mu.Lock()
@@ -455,7 +458,25 @@ func (c *AppController) ToggleMainFullscreen() {
 	c.mu.Unlock()
 	if w != nil {
 		w.SetFullScreen(!w.IsFullScreen())
+		w.Invalidate()
 	}
+}
+
+func (c *AppController) ExitMainFullscreen() {
+	c.mu.Lock()
+	w := c.mainWin
+	c.mu.Unlock()
+	if w != nil && w.IsFullScreen() {
+		w.SetFullScreen(false)
+		w.Invalidate()
+	}
+}
+
+func (c *AppController) IsMainFullscreen() bool {
+	c.mu.Lock()
+	w := c.mainWin
+	c.mu.Unlock()
+	return w != nil && w.IsFullScreen()
 }
 
 func (c *AppController) PinToDesktop() {

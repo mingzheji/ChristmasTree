@@ -84,6 +84,9 @@ func (m *mainViewState) registerShortcuts(c *ui.Context) {
 	c.OnWindowShortcut(0, ui.KeyF, func() {
 		go m.ctrl.ToggleMainFullscreen()
 	})
+	c.OnWindowShortcut(0, ui.KeyEscape, func() {
+		go m.ctrl.ExitMainFullscreen()
+	})
 	c.OnWindowShortcut(0, ui.KeyC, func() {
 		m.scene.cycleTheme(true)
 	})
@@ -278,7 +281,12 @@ func (m *mainViewState) view(c *ui.Context) {
 						if hudButton(c, "btn-pause", pLabel, m.scene.paused, "暂停或继续动画 (Space)") {
 							m.scene.paused = !m.scene.paused
 						}
-						if hudButton(c, "btn-full", "全屏 (F)", false, "切换全屏沉浸模式 (F)") {
+						fullOn := m.ctrl.IsMainFullscreen()
+						fullLabel := "全屏 (F)"
+						if fullOn {
+							fullLabel = "退出全屏 (F)"
+						}
+						if hudButton(c, "btn-full", fullLabel, fullOn, "切换全屏沉浸模式 (F / Esc 退出)") {
 							go m.ctrl.ToggleMainFullscreen()
 						}
 					})
