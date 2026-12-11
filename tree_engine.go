@@ -1381,19 +1381,30 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		glowMode = blendWidget
 	}
 
-	// Pass 1: 主窗口夜空 + 极光 + 新月（单次 GPU Shader 绘制）
+	// Pass 1: 主窗口夜空 + 极光 + 新月（GPU Shader 绘制；无 GPU 时回退到原生渐变保证流畅）
 	if !s.isWidget {
-		s.skyVals.
-			Float(s.uTime, float32(s.time)).
-			Float(s.uEco, float32(eco)).
-			Vec3(s.uBgTop, t.bgTop.r, t.bgTop.g, t.bgTop.b).
-			Vec3(s.uBgMid, t.bgMid.r, t.bgMid.g, t.bgMid.b).
-			Vec3(s.uBgBot, t.bgBot.r, t.bgBot.g, t.bgBot.b).
-			Vec4(s.uAurora1, t.aurora1.r, t.aurora1.g, t.aurora1.b, t.aurora1A).
-			Vec4(s.uAurora2, t.aurora2.r, t.aurora2.g, t.aurora2.b, t.aurora2A).
-			Vec4(s.uAurora3, t.aurora3.r, t.aurora3.g, t.aurora3.b, t.aurora3A).
-			Vec3(s.uMoonCol, t.moon.r, t.moon.g, t.moon.b)
-		skyShader.Draw(p, r, shader.Options{Values: s.skyVals})
+		if p.Accelerated() {
+			s.skyVals.
+				Float(s.uTime, float32(s.time)).
+				Float(s.uEco, float32(eco)).
+				Vec3(s.uBgTop, t.bgTop.r, t.bgTop.g, t.bgTop.b).
+				Vec3(s.uBgMid, t.bgMid.r, t.bgMid.g, t.bgMid.b).
+				Vec3(s.uBgBot, t.bgBot.r, t.bgBot.g, t.bgBot.b).
+				Vec4(s.uAurora1, t.aurora1.r, t.aurora1.g, t.aurora1.b, t.aurora1A).
+				Vec4(s.uAurora2, t.aurora2.r, t.aurora2.g, t.aurora2.b, t.aurora2A).
+				Vec4(s.uAurora3, t.aurora3.r, t.aurora3.g, t.aurora3.b, t.aurora3A).
+				Vec3(s.uMoonCol, t.moon.r, t.moon.g, t.moon.b)
+			skyShader.Draw(p, r, shader.Options{Values: s.skyVals})
+		} else {
+			p.FillGradient(r, ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: ui.RGB(uint8(t.bgTop.r*255), uint8(t.bgTop.g*255), uint8(t.bgTop.b*255)), At: 0},
+					{Color: ui.RGB(uint8(t.bgMid.r*255), uint8(t.bgMid.g*255), uint8(t.bgMid.b*255)), At: 0.56},
+					{Color: ui.RGB(uint8(t.bgBot.r*255), uint8(t.bgBot.g*255), uint8(t.bgBot.b*255)), At: 1},
+				},
+			}, 0)
+		}
 	}
 
 	// Pass 2: 收集全部粒子与光晕到同一批 Instanced 数组中，最后一次性 GPU 绘制！
@@ -1488,11 +1499,12 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	cosY, sinY := math.Cos(s.rotY), math.Sin(s.rotY)
 	cosX, sinX := math.Cos(s.tiltX), math.Sin(s.tiltX)
 
-	// 树身核心辉光 + 透明挂件深邃背晕 + 底座三层全息星环 + 礼盒接地柔光
+	// 树身核心辉光 + 底座三层全息星环 + 礼盒接地柔光
 	if !s.scattered {
+		// 透明桌面挂件：仅在树心区域铺极轻柔且严格限制在树轮廓内的微暗托底，确保边缘完全透明无黑块
 		if s.isWidget {
-			if sx, sy, sc, _, _, ok := s.project(0, 32, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
-				s.pushQuad(float32(sx), float32(sy), float32(265*sc), float32(358*sc), t.widgetShade, t.widgetShadeA, spriteSoftDisc, 0, blendNormal)
+			if sx, sy, sc, _, _, ok := s.project(0, 36, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
+				s.pushQuad(float32(sx), float32(sy), float32(195*sc), float32(280*sc), t.widgetShade, t.widgetShadeA*0.48, spriteSoftDisc, 0, blendNormal)
 			}
 		}
 
@@ -2042,13 +2054,27 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		s.pushQuad(float32(ox+b.x), float32(oy+b.y), float32(b.size), float32(b.size), b.color, float32(b.alpha), b.sprite, 0, glowMode)
 	}
 
-	// 单次 GPU Instanced Draw 渲染全部粒子与光晕！
+	// 单次 GPU Instanced Draw 渲染全部粒子与光晕！（无 GPU 时走轻量化圆点回退）
 	if len(s.instRects) > 0 {
-		particleShader.DrawInstances(p, shader.Instances{
-			Rects:  s.instRects,
-			Data:   s.instData,
-			Stride: instanceStride,
-		}, shader.Options{})
+		if p.Accelerated() {
+			particleShader.DrawInstances(p, shader.Instances{
+				Rects:  s.instRects,
+				Data:   s.instData,
+				Stride: instanceStride,
+			}, shader.Options{})
+		} else {
+			for i := 0; i < len(s.instRects); i += 4 {
+				rc := s.instRects[i]
+				off := i * instanceStride
+				col := ui.RGBA(
+					uint8(clampFloat(float64(s.instData[off])*255, 0, 255)),
+					uint8(clampFloat(float64(s.instData[off+1])*255, 0, 255)),
+					uint8(clampFloat(float64(s.instData[off+2])*255, 0, 255)),
+					s.instData[off+3],
+				)
+				p.Fill(rc, col, rc.W*0.5)
+			}
+		}
 	}
 
 	// 驱动下一帧渲染（挂件节能模式自动降帧到 30/36 FPS）

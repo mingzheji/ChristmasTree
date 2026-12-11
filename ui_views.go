@@ -69,70 +69,68 @@ func (m *mainViewState) showToast(text string, cyan bool) {
 	}
 }
 
-func (m *mainViewState) handleInput(ev ui.InputEvent) bool {
-	if ev.Kind == ui.InputKeyDown && ev.Mods&(ui.Ctrl|ui.Alt|ui.Super) == 0 && !ev.Repeat {
-		switch ev.PhysicalKey {
-		case ui.KeySpace:
-			m.scene.paused = !m.scene.paused
-			if m.scene.paused {
-				m.showToast("动画已暂停", false)
-			} else {
-				m.showToast("动画已继续", false)
-			}
-			return true
-		case ui.KeyH:
-			m.hudOpen = !m.hudOpen
-			return true
-		case ui.KeyF:
-			go m.ctrl.ToggleMainFullscreen()
-			return true
-		case ui.KeyC:
-			m.scene.cycleTheme(true)
-			return true
-		case ui.KeyR:
-			m.scene.replay(m.scene.scattered)
-			m.showToast("重播螺旋星尘汇聚", false)
-			return true
-		case ui.KeyS:
-			on := m.ctrl.sound.ToggleSfx()
-			if on {
-				m.showToast("粒子汇聚音效：已开启", false)
-			} else {
-				m.showToast("粒子汇聚音效：已静音", false)
-			}
-			return true
-		case ui.KeyM:
-			on := m.ctrl.sound.ToggleMusic()
-			if on {
-				m.showToast("圣诞八音盒：已开启", false)
-			} else {
-				m.showToast("圣诞八音盒：已关闭", false)
-			}
-			return true
-		case ui.Key0:
-			m.scene.resetView(false)
-			return true
+func (m *mainViewState) registerShortcuts(c *ui.Context) {
+	c.OnWindowShortcut(0, ui.KeySpace, func() {
+		m.scene.paused = !m.scene.paused
+		if m.scene.paused {
+			m.showToast("动画已暂停", false)
+		} else {
+			m.showToast("动画已继续", false)
 		}
-	}
-	return m.scene.handlePointer(ev)
+	})
+	c.OnWindowShortcut(0, ui.KeyH, func() {
+		m.hudOpen = !m.hudOpen
+	})
+	c.OnWindowShortcut(0, ui.KeyF, func() {
+		go m.ctrl.ToggleMainFullscreen()
+	})
+	c.OnWindowShortcut(0, ui.KeyC, func() {
+		m.scene.cycleTheme(true)
+	})
+	c.OnWindowShortcut(0, ui.KeyR, func() {
+		m.scene.replay(m.scene.scattered)
+		m.showToast("重播螺旋星尘汇聚", false)
+	})
+	c.OnWindowShortcut(0, ui.KeyS, func() {
+		on := m.ctrl.sound.ToggleSfx()
+		if on {
+			m.showToast("粒子汇聚音效：已开启", false)
+		} else {
+			m.showToast("粒子汇聚音效：已静音", false)
+		}
+	})
+	c.OnWindowShortcut(0, ui.KeyM, func() {
+		on := m.ctrl.sound.ToggleMusic()
+		if on {
+			m.showToast("圣诞八音盒：已开启", false)
+		} else {
+			m.showToast("圣诞八音盒：已关闭", false)
+		}
+	})
+	c.OnWindowShortcut(0, ui.Key0, func() {
+		m.scene.resetView(false)
+	})
 }
 
 func (m *mainViewState) view(c *ui.Context) {
-	root := ui.Box(c).Fill().Background(ui.Hex("#030612")).
-		Focusable().Focus().
-		HandleInput(m.handleInput).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			m.scene.draw(p, r)
-		})
-	if m.scene.dragging {
-		root.Cursor(ui.CursorGrabbing)
-	} else {
-		root.Cursor(ui.CursorGrab)
-	}
+	c.Root().Background(ui.Hex("#030612"))
+	m.registerShortcuts(c)
 
-	root.Children(func() {
-		// 1. 顶部居中：常驻桌面按钮
-		ui.Row(c).Absolute().Top(16).Left(0).Right(0).Justify(ui.Center).Children(func() {
+	ui.Box(c).Fill().Children(func() {
+		// 底层全屏 3D 圣诞树画布（作为独立底层兄弟节点，绝不拦截上层按钮与滑块点击）
+		canvasBox := ui.Box(c.Key("main-canvas")).Absolute().Fill().
+			HandleInput(m.scene.handlePointer).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				m.scene.draw(p, r)
+			})
+		if m.scene.dragging {
+			canvasBox.Cursor(ui.CursorGrabbing)
+		} else {
+			canvasBox.Cursor(ui.CursorGrab)
+		}
+
+		// 1. 顶部居中：常驻桌面按钮（外层容器 PassThrough，仅按钮本身吃点击）
+		ui.Row(c).Absolute().Top(16).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
 			btn := ui.ButtonBase(c.Key("btn-pin")).
 				Padding(7, 16).Radius(999).
 				Background(colPanelBg).
@@ -292,15 +290,15 @@ func (m *mainViewState) view(c *ui.Context) {
 				})
 		}
 
-		// 4. 底部诗意标题
-		ui.Column(c).Absolute().Bottom(24).Left(0).Right(0).AlignItems(ui.Center).Gap(4).Children(func() {
+		// 4. 底部诗意标题（PassThrough 不阻挡鼠标交互）
+		ui.Column(c).Absolute().Bottom(24).Left(0).Right(0).AlignItems(ui.Center).Gap(4).PassThrough().Children(func() {
 			ui.Text(c, "MERRY CHRISTMAS").FontSize(28).FontWeight(300).LetterSpacing(8).TextColor(ui.RGBA(253, 232, 178, 0.92))
 			ui.Text(c, "STARDUST & WINTER LIGHT").FontSize(10.5).LetterSpacing(4.5).TextColor(ui.RGBA(235, 228, 215, 0.48))
 		})
 
-		// 5. 轻量状态提示 Toast
+		// 5. 轻量状态提示 Toast（PassThrough 不阻挡鼠标交互）
 		if m.toastText != "" && time.Now().Before(m.toastUntil) {
-			ui.Row(c).Absolute().Top(64).Left(0).Right(0).Justify(ui.Center).Children(func() {
+			ui.Row(c).Absolute().Top(64).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
 				toastPill(c, m.toastText, m.toastCyan)
 			})
 		}
@@ -358,47 +356,36 @@ func (w *widgetViewState) triggerPulse(cyan bool) {
 	}
 }
 
-func (w *widgetViewState) handleInput(ev ui.InputEvent) bool {
-	if ev.Kind == ui.InputKeyDown && ev.Mods&(ui.Ctrl|ui.Alt|ui.Super) == 0 && !ev.Repeat {
-		switch ev.PhysicalKey {
-		case ui.KeyC:
-			w.scene.cycleTheme(true)
-			return true
-		case ui.KeyR:
-			w.scene.replay(false)
-			w.showToast("重播螺旋星尘汇聚", false)
-			return true
-		case ui.KeyS:
-			on := w.ctrl.sound.ToggleSfx()
-			if on {
-				w.showToast("汇聚音效：已开启", false)
-			} else {
-				w.showToast("汇聚音效：已静音", false)
-			}
-			return true
-		case ui.Key0:
-			w.scene.resetView(false)
-			return true
+func (w *widgetViewState) registerShortcuts(c *ui.Context) {
+	c.OnWindowShortcut(0, ui.KeyC, func() {
+		w.scene.cycleTheme(true)
+	})
+	c.OnWindowShortcut(0, ui.KeyR, func() {
+		w.scene.replay(false)
+		w.showToast("重播螺旋星尘汇聚", false)
+	})
+	c.OnWindowShortcut(0, ui.KeyS, func() {
+		on := w.ctrl.sound.ToggleSfx()
+		if on {
+			w.showToast("汇聚音效：已开启", false)
+		} else {
+			w.showToast("汇聚音效：已静音", false)
 		}
-	}
-	return w.scene.handlePointer(ev)
+	})
+	c.OnWindowShortcut(0, ui.Key0, func() {
+		w.scene.resetView(false)
+	})
 }
 
 func (w *widgetViewState) view(c *ui.Context) {
+	// 关键：清除根容器默认主题底色，使 Transparent 挂件窗口呈现真正的全透明无黑边效果
+	c.Root().Background(ui.Transparent)
+	w.registerShortcuts(c)
+
 	st := w.ctrl.GetState()
 	w.scene.clickThrough = st.ClickThrough
 
-	root := ui.Box(c).Fill().Radius(20).
-		Focusable().
-		HandleInput(w.handleInput).
-		Draw(func(p *ui.Painter, r ui.Rect) {
-			w.scene.draw(p, r)
-		})
-	if w.scene.dragging {
-		root.Cursor(ui.CursorGrabbing)
-	} else {
-		root.Cursor(ui.CursorGrab)
-	}
+	root := ui.Box(c).Fill().Radius(20).Background(ui.Transparent)
 
 	// 状态变化时的轻量边缘流光反馈
 	if time.Now().Before(w.pulseUntil) {
@@ -412,6 +399,18 @@ func (w *widgetViewState) view(c *ui.Context) {
 	hovered := root.Hovered()
 
 	root.Children(func() {
+		// 底层全透明 3D 圣诞树画布（独立兄弟层，绝不拦截顶部悬浮工具栏与取消穿透按钮）
+		canvasBox := ui.Box(c.Key("widget-canvas")).Absolute().Fill().
+			HandleInput(w.scene.handlePointer).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				w.scene.draw(p, r)
+			})
+		if w.scene.dragging {
+			canvasBox.Cursor(ui.CursorGrabbing)
+		} else {
+			canvasBox.Cursor(ui.CursorGrab)
+		}
+
 		if st.ClickThrough {
 			// 鼠标穿透模式下仅右上角“取消穿透”胶囊响应点击（坐标与 SetInputRegion 精确对齐）
 			btn := ui.ButtonBase(c.Key("btn-unghost")).
@@ -433,8 +432,8 @@ func (w *widgetViewState) view(c *ui.Context) {
 				go w.ctrl.SetClickThrough(false)
 			}
 		} else if hovered {
-			// 悬停挂件时浮现的紧凑控制条，平时完全隐形
-			ui.Row(c).Absolute().Top(10).Left(0).Right(0).Justify(ui.Center).Children(func() {
+			// 悬停挂件时浮现的紧凑控制条，外层 PassThrough 确保不挡住两侧区域
+			ui.Row(c).Absolute().Top(10).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(2).Padding(4, 7).Radius(999).
 					Background(colPanelBgDark).
 					Border(1, ui.RGBA(255, 245, 225, 0.24)).
@@ -482,9 +481,9 @@ func (w *widgetViewState) view(c *ui.Context) {
 			})
 		}
 
-		// 底部轻量状态胶囊 Toast
+		// 底部轻量状态胶囊 Toast（PassThrough 不阻挡交互）
 		if w.toastText != "" && time.Now().Before(w.toastUntil) {
-			ui.Row(c).Absolute().Bottom(14).Left(0).Right(0).Justify(ui.Center).Children(func() {
+			ui.Row(c).Absolute().Bottom(14).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
 				toastPill(c, w.toastText, w.toastCyan)
 			})
 		}

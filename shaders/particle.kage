@@ -89,14 +89,17 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 
 	if mode < 0.5 {
-		// 预乘 SrcOver 当 A=0 时等价于精确 GPU 加法混合 (out = dst + outRGB)
+		// 主窗口不透明夜空：预乘 SrcOver 当 A=0 时等价于精确 GPU 加法混合 (out = dst + outRGB)
 		return vec4(outRGB, 0.0)
 	}
 	if mode < 1.5 {
-		// 透明桌面挂件：保留发光叠加感的同时提供适度 Alpha 覆盖，避免浅色壁纸上发白消失
-		cov := clamp(intensity*0.68, 0.0, 0.94)
-		return vec4(outRGB, cov)
+		// 透明桌面挂件（Windows DirectComposition 要求严格预乘 rgb <= a）：
+		// 保持发光粒子通透亮丽，同时保证透明边缘严格为 0，绝无黑边或脏底
+		clamped := clamp(outRGB, vec3(0.0), vec3(1.0))
+		cov := clamp(max(max(clamped.r, clamped.g), clamped.b), 0.0, 1.0)
+		return vec4(clamped, cov)
 	}
-	// 普通预乘透明遮罩（用于挂件背后的深邃暗晕）
-	return vec4(outRGB, clamp(intensity, 0.0, 1.0))
+	// 普通预乘透明遮罩
+	a := clamp(intensity, 0.0, 1.0)
+	return vec4(rgb*a, a)
 }
