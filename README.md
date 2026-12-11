@@ -1,5 +1,7 @@
 # ChristmasTree
 
+**English** | [简体中文](./README.zh-CN.md)
+
 A lightweight, cross-platform **pure Go native GPU** 3D particle Christmas tree desktop application & transparent desktop widget, built with [`mygo`](https://github.com/egoist/mygo) (`mygo/ui`, Kage GPU shaders, and `mygo/audio`).
 
 - **Zero WebView / Zero Browser Runtime**: Renders directly on **Direct3D 11 (Windows)** and **Metal (macOS)** using a single GPU instanced draw call.
