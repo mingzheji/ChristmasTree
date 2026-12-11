@@ -1,0 +1,102 @@
+package main
+
+// 单次 GPU Instanced Draw 绘制全部 6 种粒子/光晕形态：
+// instanceData(0..2) = rgb
+// instanceData(3)    = alpha
+// instanceData(4)    = kind (0=glow, 1=flare, 2=bokeh, 3=snowflake, 4=softdisc, 5=ring)
+// instanceData(5)    = rotation (radians)
+// instanceData(6)    = blendMode (0=真加法发光, 1=透明挂件高亮发光, 2=普通预乘遮罩)
+// instanceData(7)    = extra (reserved)
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	sz := rectSize()
+	p := (pos/max(sz, vec2(1.0)))*2.0 - vec2(1.0)
+
+	rgb := vec3(instanceData(0), instanceData(1), instanceData(2))
+	alpha := instanceData(3)
+	kind := instanceData(4)
+	rot := instanceData(5)
+	mode := instanceData(6)
+
+	if abs(rot) > 0.0001 {
+		cs := cos(rot)
+		sn := sin(rot)
+		p = vec2(p.x*cs-p.y*sn, p.x*sn+p.y*cs)
+	}
+
+	r := length(p)
+	if r >= 1.0 {
+		return vec4(0.0)
+	}
+
+	var outRGB vec3
+	var intensity float
+
+	if kind < 0.5 {
+		// 0: glow — 亮白核心 + 丝滑径向柔光
+		core := exp(-r * r * 14.0)
+		halo := exp(-r*r*4.2) * 0.58 * (1.0 - smoothstep(0.68, 1.0, r))
+		intensity = (core + halo) * alpha
+		outRGB = mix(rgb, vec3(1.0), clamp(core*0.85, 0.0, 1.0)) * intensity
+	} else if kind < 1.5 {
+		// 1: flare — 钻石十字星芒 + 柔和光晕
+		core := exp(-r * r * 18.0)
+		halo := exp(-r*r*4.6) * 0.45 * (1.0 - smoothstep(0.65, 1.0, r))
+		ax := abs(p.x)
+		ay := abs(p.y)
+		rayH := exp(-ay*ay*520.0) * (1.0 - smoothstep(0.0, 0.96, ax))
+		rayV := exp(-ax*ax*520.0) * (1.0 - smoothstep(0.0, 0.96, ay))
+		rays := (rayH + rayV) * 0.88
+		intensity = clamp(core+halo+rays, 0.0, 1.35) * alpha
+		whiteMix := clamp(core*0.9+(rayH+rayV)*0.55, 0.0, 1.0)
+		outRGB = mix(rgb, vec3(1.0), whiteMix) * intensity
+	} else if kind < 2.5 {
+		// 2: bokeh — 电影感柔和焦外光斑（带微亮光圈边缘）
+		inner := (1.0 - smoothstep(0.0, 0.94, r)) * 0.34
+		rim := exp(-pow((r-0.74)/0.14, 2.0)) * 0.36
+		intensity = (inner + rim) * (1.0 - smoothstep(0.86, 1.0, r)) * alpha
+		outRGB = rgb * intensity
+	} else if kind < 3.5 {
+		// 3: snowflake — 精致六角雪花结晶 + 轻盈柔光晕
+		core := exp(-r * r * 12.0) * 0.85
+		halo := exp(-r*r*3.6) * 0.32 * (1.0 - smoothstep(0.7, 1.0, r))
+		// 将平面折叠到 60° 扇区内计算 6 条对称雪花主轴与小分支
+		ang := atan2(p.y, p.x)
+		sec := 1.04719755 // pi / 3
+		a := mod(ang+sec*0.5, sec) - sec*0.5
+		q := vec2(cos(a), abs(sin(a))) * r
+		// 主晶轴 (0 .. 0.66)
+		stem := exp(-q.y*q.y*480.0) * (1.0 - smoothstep(0.56, 0.72, q.x))
+		// 45° 结晶侧枝
+		bp := q - vec2(0.36, 0.0)
+		proj := clamp(dot(bp, vec2(0.7071, 0.7071)), 0.0, 0.22)
+		bDist := length(bp - vec2(0.7071, 0.7071)*proj)
+		branch := exp(-bDist*bDist*680.0)
+		crystal := clamp(stem*0.85+branch*0.72, 0.0, 1.0)
+		intensity = (core + halo + crystal*0.82) * alpha
+		outRGB = mix(rgb, vec3(1.0), clamp(core*0.7+crystal*0.82, 0.0, 1.0)) * intensity
+	} else if kind < 4.5 {
+		// 4: softdisc — 纯平滑无硬核柔光晕（内芯光柱/底座托盘/礼盒接地光/挂件暗晕）
+		g := pow(max(0.0, 1.0-r), 2.15)
+		intensity = g * alpha
+		outRGB = rgb * intensity
+	} else {
+		// 5: ring — 底座全息发光圆环
+		band := exp(-pow((r-0.78)/0.075, 2.0))
+		soft := exp(-pow((r-0.78)/0.18, 2.0)) * 0.32
+		intensity = (band + soft) * (1.0 - smoothstep(0.92, 1.0, r)) * alpha
+		outRGB = mix(rgb, vec3(1.0), clamp(band*0.65, 0.0, 1.0)) * intensity
+	}
+
+	if mode < 0.5 {
+		// 预乘 SrcOver 当 A=0 时等价于精确 GPU 加法混合 (out = dst + outRGB)
+		return vec4(outRGB, 0.0)
+	}
+	if mode < 1.5 {
+		// 透明桌面挂件：保留发光叠加感的同时提供适度 Alpha 覆盖，避免浅色壁纸上发白消失
+		cov := clamp(intensity*0.68, 0.0, 0.94)
+		return vec4(outRGB, cov)
+	}
+	// 普通预乘透明遮罩（用于挂件背后的深邃暗晕）
+	return vec4(outRGB, clamp(intensity, 0.0, 1.0))
+}

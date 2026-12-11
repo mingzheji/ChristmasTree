@@ -1,0 +1,326 @@
+package main
+
+import (
+	"math"
+	"math/rand/v2"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo/audio"
+)
+
+const audioSampleRate = 44100
+
+type melodyNote struct {
+	freq float64
+	dur  time.Duration
+	bass float64
+}
+
+var christmasMelody = []melodyNote{
+	{392.0, 620 * time.Millisecond, 196.0}, {440.0, 270 * time.Millisecond, 0}, {392.0, 440 * time.Millisecond, 0}, {329.63, 1150 * time.Millisecond, 130.81},
+	{392.0, 620 * time.Millisecond, 196.0}, {440.0, 270 * time.Millisecond, 0}, {392.0, 440 * time.Millisecond, 0}, {329.63, 1150 * time.Millisecond, 130.81},
+	{587.33, 740 * time.Millisecond, 196.0}, {587.33, 390 * time.Millisecond, 0}, {493.88, 1080 * time.Millisecond, 246.94},
+	{523.25, 740 * time.Millisecond, 130.81}, {523.25, 390 * time.Millisecond, 0}, {392.0, 1120 * time.Millisecond, 196.0},
+	{440.0, 720 * time.Millisecond, 174.61}, {440.0, 360 * time.Millisecond, 0}, {523.25, 560 * time.Millisecond, 0}, {493.88, 280 * time.Millisecond, 0}, {440.0, 420 * time.Millisecond, 0},
+	{392.0, 560 * time.Millisecond, 130.81}, {440.0, 280 * time.Millisecond, 0}, {392.0, 420 * time.Millisecond, 0}, {329.63, 1150 * time.Millisecond, 164.81},
+	{587.33, 740 * time.Millisecond, 196.0}, {587.33, 360 * time.Millisecond, 0}, {659.25, 560 * time.Millisecond, 0}, {587.33, 280 * time.Millisecond, 0}, {493.88, 420 * time.Millisecond, 0},
+	{523.25, 960 * time.Millisecond, 130.81}, {659.25, 1160 * time.Millisecond, 196.0},
+	{523.25, 560 * time.Millisecond, 130.81}, {392.0, 320 * time.Millisecond, 0}, {329.63, 460 * time.Millisecond, 0}, {392.0, 560 * time.Millisecond, 196.0}, {349.23, 320 * time.Millisecond, 0}, {293.66, 460 * time.Millisecond, 0}, {261.63, 1550 * time.Millisecond, 130.81},
+}
+
+// soundEngine 使用 mygo/audio 跨平台原生音频（Windows/macOS 通用），合成粒子汇聚音效与圣诞八音盒。
+type soundEngine struct {
+	mu           sync.Mutex
+	sfxOn        bool
+	musicOn      bool
+	assembleSnd  *audio.Sound
+	assemblePl   *audio.Player
+	noteCache    map[uint64]*audio.Sound
+	musicStopCh  chan struct{}
+	musicNoteIdx int
+}
+
+func newSoundEngine() *soundEngine {
+	audio.SetLatency(audio.LatencyInteractive)
+	se := &soundEngine{
+		sfxOn:     true,
+		noteCache: make(map[uint64]*audio.Sound, 24),
+	}
+	// 预先合成粒子汇聚成圣诞树的三段式音效，首次播放零延迟
+	se.assembleSnd = synthAssembleSound()
+	return se
+}
+
+func (se *soundEngine) SfxEnabled() bool {
+	se.mu.Lock()
+	defer se.mu.Unlock()
+	return se.sfxOn
+}
+
+func (se *soundEngine) MusicEnabled() bool {
+	se.mu.Lock()
+	defer se.mu.Unlock()
+	return se.musicOn
+}
+
+func (se *soundEngine) ToggleSfx() bool {
+	se.mu.Lock()
+	se.sfxOn = !se.sfxOn
+	on := se.sfxOn
+	pl := se.assemblePl
+	if !on {
+		se.assemblePl = nil
+	}
+	se.mu.Unlock()
+
+	if !on && pl != nil {
+		pl.Close()
+	}
+	return on
+}
+
+func (se *soundEngine) PlayAssemble(widgetMode bool) {
+	se.mu.Lock()
+	if !se.sfxOn || se.assembleSnd == nil {
+		se.mu.Unlock()
+		return
+	}
+	old := se.assemblePl
+	snd := se.assembleSnd
+	se.mu.Unlock()
+
+	if old != nil {
+		old.Close()
+	}
+	vol := 0.88
+	if widgetMode {
+		vol = 0.60
+	}
+	pl := snd.Play()
+	pl.SetVolume(vol)
+
+	se.mu.Lock()
+	se.assemblePl = pl
+	se.mu.Unlock()
+}
+
+func (se *soundEngine) ToggleMusic() bool {
+	se.mu.Lock()
+	se.musicOn = !se.musicOn
+	on := se.musicOn
+	if on {
+		ch := make(chan struct{})
+		se.musicStopCh = ch
+		se.mu.Unlock()
+		go se.runMusicLoop(ch)
+		return true
+	}
+	if se.musicStopCh != nil {
+		close(se.musicStopCh)
+		se.musicStopCh = nil
+	}
+	se.mu.Unlock()
+	return false
+}
+
+func (se *soundEngine) StopAll() {
+	se.mu.Lock()
+	pl := se.assemblePl
+	se.assemblePl = nil
+	se.musicOn = false
+	if se.musicStopCh != nil {
+		close(se.musicStopCh)
+		se.musicStopCh = nil
+	}
+	se.mu.Unlock()
+	if pl != nil {
+		pl.Close()
+	}
+}
+
+func (se *soundEngine) runMusicLoop(stopCh <-chan struct{}) {
+	for {
+		se.mu.Lock()
+		n := christmasMelody[se.musicNoteIdx%len(christmasMelody)]
+		se.musicNoteIdx++
+		se.mu.Unlock()
+
+		snd := se.getMelodyNoteSound(n.freq, n.bass)
+		pl := snd.Play()
+		pl.SetVolume(0.75)
+
+		timer := time.NewTimer(n.dur)
+		select {
+		case <-stopCh:
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (se *soundEngine) getMelodyNoteSound(freq, bass float64) *audio.Sound {
+	key := (uint64(math.Round(freq*100)) << 32) | uint64(math.Round(bass*100))
+	se.mu.Lock()
+	if s, ok := se.noteCache[key]; ok {
+		se.mu.Unlock()
+		return s
+	}
+	se.mu.Unlock()
+
+	snd := synthMusicBoxNote(freq, bass)
+	se.mu.Lock()
+	se.noteCache[key] = snd
+	se.mu.Unlock()
+	return snd
+}
+
+// synthAssembleSound 合成粒子螺旋化作圣诞树的三段式音效（44.1kHz 单声道 float32 PCM）：
+// 1. 粉红噪声带通扫频旋风 (0.0s - 2.75s)
+// 2. 加速攀升的 Lydian Major-9 竖琴/钢片琴星光琶音 (0.10s - 2.65s)
+// 3. 树顶主星绽放时的璀璨风铃和弦与温暖底音 (2.68s - 4.95s)
+func synthAssembleSound() *audio.Sound {
+	const totalDur = 5.0
+	totalSamples := int(audioSampleRate * totalDur)
+	buf := make([]float32, totalSamples)
+	dt := 1.0 / audioSampleRate
+
+	// 1) 粉红噪声经二阶共振带通滤波器扫频（260Hz -> 2700Hz），模拟星尘盘旋上升气流
+	var b0, b1, b2 float64
+	var bpLow, bpBand float64
+	swirlEnd := int(2.78 * audioSampleRate)
+	for i := 0; i < swirlEnd && i < totalSamples; i++ {
+		t := float64(i) * dt
+		white := rand.Float64()*2.0 - 1.0
+		b0 = 0.997*b0 + white*0.029
+		b1 = 0.985*b1 + white*0.032
+		b2 = 0.950*b2 + white*0.048
+		pink := (b0 + b1 + b2 + white*0.055) * 0.55
+
+		// 频率指数上升
+		u := clampFloat(t/2.65, 0, 1)
+		fc := 260.0 * math.Pow(2700.0/260.0, u)
+		f := 2.0 * math.Sin(math.Pi*fc*dt)
+		q := 0.24 // 1/Q ≈ 0.24 (Q ≈ 4.1)
+		bpHigh := pink - bpLow - q*bpBand
+		bpBand += f * bpHigh
+		bpLow += f * bpBand
+
+		// 柔和起承转合包络
+		var env float64
+		switch {
+		case t < 0.55:
+			env = (t / 0.55) * 0.14
+		case t < 2.05:
+			env = 0.14 + (t-0.55)/1.50*0.05
+		default:
+			env = 0.19 * math.Exp(-(t-2.05)*5.2)
+		}
+		buf[i] += float32(bpBand * env)
+	}
+
+	// 2) 随螺旋加速攀升的梦境竖琴 / 钢片琴星光琶音
+	arpNotes := []float64{
+		261.63, 329.63, 392.00, 493.88,
+		523.25, 587.33, 659.25, 739.99,
+		783.99, 987.77, 1046.50, 1174.66,
+		1318.51, 1567.98,
+	}
+	const totalClimb = 2.55
+	for idx, freq := range arpNotes {
+		u := float64(idx) / float64(len(arpNotes)-1)
+		tStart := 0.10 + math.Pow(u, 0.88)*totalClimb
+		startSample := int(tStart * audioSampleRate)
+		noteDur := 0.92
+		peak := 0.085 + u*0.04
+		nLen := int(noteDur * audioSampleRate)
+		for k := 0; k < nLen; k++ {
+			pos := startSample + k
+			if pos >= totalSamples {
+				break
+			}
+			lt := float64(k) * dt
+			attack := min(1.0, lt/0.016)
+			decay1 := math.Exp(-lt * 4.4)
+			decay2 := math.Exp(-lt * 9.5)
+			w1 := math.Sin(2.0 * math.Pi * freq * lt)
+			// 轻盈三角泛音增加星光清脆质感
+			ph2 := math.Mod(freq*2.0*lt, 1.0)
+			tri := 4.0*math.Abs(ph2-0.5) - 1.0
+			sample := (w1*decay1 + tri*0.28*decay2) * attack * peak
+			buf[pos] += float32(sample)
+		}
+	}
+
+	// 3) 树顶伯利恒之星点亮瞬间的璀璨风铃和弦收尾
+	chord := []float64{523.25, 783.99, 987.77, 1318.51, 1567.98, 2093.0}
+	for idx, freq := range chord {
+		tStart := 2.68 + float64(idx)*0.028
+		startSample := int(tStart * audioSampleRate)
+		amp := 0.092 / (1.0 + float64(idx)*0.18)
+		nLen := int(2.20 * audioSampleRate)
+		for k := 0; k < nLen; k++ {
+			pos := startSample + k
+			if pos >= totalSamples {
+				break
+			}
+			lt := float64(k) * dt
+			attack := min(1.0, lt/0.028)
+			env := attack * math.Exp(-lt*1.75) * amp
+			w := math.Sin(2.0 * math.Pi * freq * lt)
+			if idx%2 == 1 {
+				w = 0.72*w + 0.28*math.Sin(4.0*math.Pi*freq*lt)*math.Exp(-lt*3.5)
+			}
+			buf[pos] += float32(w * env)
+		}
+	}
+
+	// 柔和温暖的底层共鸣垫音 (C4)
+	padStart := int(2.62 * audioSampleRate)
+	padLen := int(2.32 * audioSampleRate)
+	for k := 0; k < padLen; k++ {
+		pos := padStart + k
+		if pos >= totalSamples {
+			break
+		}
+		lt := float64(k) * dt
+		attack := min(1.0, lt/0.28)
+		env := attack * math.Exp(-lt*1.35) * 0.095
+		buf[pos] += float32(math.Sin(2.0*math.Pi*261.63*lt) * env)
+	}
+
+	// 柔顺软限幅防削波
+	for i, v := range buf {
+		buf[i] = float32(math.Tanh(float64(v)))
+	}
+
+	return audio.NewSound(audioSampleRate, 1, buf)
+}
+
+// synthMusicBoxNote 合成单个八音盒音符（高八度清澈正弦 + 泛音 + 可选温暖低音）。
+func synthMusicBoxNote(freq, bassFreq float64) *audio.Sound {
+	const dur = 2.85
+	n := int(audioSampleRate * dur)
+	buf := make([]float32, n)
+	dt := 1.0 / audioSampleRate
+
+	for i := 0; i < n; i++ {
+		t := float64(i) * dt
+		att1 := min(1.0, t/0.022)
+		env1 := att1 * math.Exp(-t*1.85) * 0.14
+		att2 := min(1.0, t/0.015)
+		env2 := att2 * math.Exp(-t*4.8) * 0.032
+
+		s := math.Sin(2.0*math.Pi*(freq*2.0)*t)*env1 +
+			math.Sin(2.0*math.Pi*(freq*4.0)*t)*env2
+
+		if bassFreq > 0 {
+			attB := min(1.0, t/0.22)
+			envB := attB * math.Exp(-t*1.25) * 0.075
+			s += math.Sin(2.0*math.Pi*bassFreq*t) * envB
+		}
+		buf[i] = float32(s)
+	}
+	return audio.NewSound(audioSampleRate, 1, buf)
+}

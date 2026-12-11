@@ -1,0 +1,571 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+var (
+	colPanelBg     = ui.RGBA(8, 12, 26, 0.80)
+	colPanelBgDark = ui.RGBA(8, 12, 26, 0.90)
+	colPanelBorder = ui.RGBA(255, 245, 225, 0.16)
+	colGoldBorder  = ui.RGBA(253, 224, 148, 0.62)
+	colCyanBorder  = ui.RGBA(125, 211, 252, 0.58)
+	colGoldText    = ui.Hex("#fde68a")
+	colCreamText   = ui.RGBA(246, 242, 234, 0.92)
+	colMutedText   = ui.RGBA(212, 222, 236, 0.64)
+	colBtnBg       = ui.RGBA(255, 255, 255, 0.06)
+	colBtnHover    = ui.RGBA(255, 255, 255, 0.15)
+	colBtnActive1  = ui.RGBA(251, 211, 141, 0.30)
+	colBtnActive2  = ui.RGBA(167, 139, 250, 0.24)
+)
+
+var widgetScalePresets = []float64{0.85, 1.0, 1.25}
+
+// mainViewState 管理主窗口 UI 与 3D 圣诞树状态（单线程在 UI 视图内访问）。
+type mainViewState struct {
+	ctrl       *AppController
+	win        *mygo.Window
+	scene      *treeScene
+	hudOpen    bool
+	toastText  string
+	toastUntil time.Time
+	toastCyan  bool
+}
+
+func newMainViewState(ctrl *AppController) *mainViewState {
+	st := ctrl.GetState()
+	mv := &mainViewState{
+		ctrl:    ctrl,
+		hudOpen: true,
+	}
+	mv.scene = newTreeScene(false, st.TreeZoom, ctrl.sound)
+	mv.scene.onToast = mv.showToast
+	mv.scene.onZoomChange = func(z float64) {
+		go ctrl.SetTreeZoom(z)
+	}
+	mv.scene.onFpsChange = func() {
+		if mv.win != nil {
+			mv.win.Invalidate()
+		}
+	}
+	return mv
+}
+
+func (m *mainViewState) showToast(text string, cyan bool) {
+	m.toastText = text
+	m.toastCyan = cyan
+	m.toastUntil = time.Now().Add(1800 * time.Millisecond)
+	if m.win != nil {
+		m.win.Invalidate()
+		w := m.win
+		time.AfterFunc(1850*time.Millisecond, func() {
+			w.Invalidate()
+		})
+	}
+}
+
+func (m *mainViewState) handleInput(ev ui.InputEvent) bool {
+	if ev.Kind == ui.InputKeyDown && ev.Mods&(ui.Ctrl|ui.Alt|ui.Super) == 0 && !ev.Repeat {
+		switch ev.PhysicalKey {
+		case ui.KeySpace:
+			m.scene.paused = !m.scene.paused
+			if m.scene.paused {
+				m.showToast("动画已暂停", false)
+			} else {
+				m.showToast("动画已继续", false)
+			}
+			return true
+		case ui.KeyH:
+			m.hudOpen = !m.hudOpen
+			return true
+		case ui.KeyF:
+			go m.ctrl.ToggleMainFullscreen()
+			return true
+		case ui.KeyC:
+			m.scene.cycleTheme(true)
+			return true
+		case ui.KeyR:
+			m.scene.replay(m.scene.scattered)
+			m.showToast("重播螺旋星尘汇聚", false)
+			return true
+		case ui.KeyS:
+			on := m.ctrl.sound.ToggleSfx()
+			if on {
+				m.showToast("粒子汇聚音效：已开启", false)
+			} else {
+				m.showToast("粒子汇聚音效：已静音", false)
+			}
+			return true
+		case ui.KeyM:
+			on := m.ctrl.sound.ToggleMusic()
+			if on {
+				m.showToast("圣诞八音盒：已开启", false)
+			} else {
+				m.showToast("圣诞八音盒：已关闭", false)
+			}
+			return true
+		case ui.Key0:
+			m.scene.resetView(false)
+			return true
+		}
+	}
+	return m.scene.handlePointer(ev)
+}
+
+func (m *mainViewState) view(c *ui.Context) {
+	root := ui.Box(c).Fill().Background(ui.Hex("#030612")).
+		Focusable().Focus().
+		HandleInput(m.handleInput).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			m.scene.draw(p, r)
+		})
+	if m.scene.dragging {
+		root.Cursor(ui.CursorGrabbing)
+	} else {
+		root.Cursor(ui.CursorGrab)
+	}
+
+	root.Children(func() {
+		// 1. 顶部居中：常驻桌面按钮
+		ui.Row(c).Absolute().Top(16).Left(0).Right(0).Justify(ui.Center).Children(func() {
+			btn := ui.ButtonBase(c.Key("btn-pin")).
+				Padding(7, 16).Radius(999).
+				Background(colPanelBg).
+				Border(1, colPanelBorder).
+				Cursor(ui.CursorPointer).
+				Tooltip("隐藏主窗口，常驻到桌面挂件 (Alt+Shift+P · 鼠标穿透 Alt+Shift+T)")
+			if btn.Hovered() {
+				btn.Background(colPanelBgDark).Border(1, colGoldBorder)
+			}
+			btn.Children(func() {
+				ui.Text(c, "✦ 常驻桌面").FontSize(12).TextColor(colGoldText)
+			})
+			if btn.Clicked() {
+				go m.ctrl.PinToDesktop()
+			}
+		})
+
+		// 2. 右上角工具胶囊：汇聚音效 / 八音盒 / 隐藏面板
+		ui.Row(c).Absolute().Top(18).Right(20).Gap(8).Children(func() {
+			sfxOn := m.ctrl.sound.SfxEnabled()
+			sfxLabel := "✦ 汇聚音效：关"
+			if sfxOn {
+				sfxLabel = "✦ 汇聚音效：开"
+			}
+			if pillButton(c, "btn-sfx", sfxLabel, sfxOn, "开关粒子汇聚成圣诞树时的星尘音效 (S)") {
+				on := m.ctrl.sound.ToggleSfx()
+				if on {
+					m.showToast("粒子汇聚音效：已开启", false)
+				} else {
+					m.showToast("粒子汇聚音效：已静音", false)
+				}
+			}
+
+			musicOn := m.ctrl.sound.MusicEnabled()
+			musicLabel := "♪ 八音盒：关"
+			if musicOn {
+				musicLabel = "♪ 八音盒：开"
+			}
+			if pillButton(c, "btn-music", musicLabel, musicOn, "开关圣诞八音盒旋律 (M)") {
+				on := m.ctrl.sound.ToggleMusic()
+				if on {
+					m.showToast("圣诞八音盒：已开启", false)
+				} else {
+					m.showToast("圣诞八音盒：已关闭", false)
+				}
+			}
+
+			hudLabel := "显示面板 (H)"
+			if m.hudOpen {
+				hudLabel = "隐藏面板 (H)"
+			}
+			if pillButton(c, "btn-hud", hudLabel, false, "显示或隐藏左侧控制面板 (H)") {
+				m.hudOpen = !m.hudOpen
+			}
+		})
+
+		// 3. 左侧控制面板 HUD（按 H 可收起）
+		if m.hudOpen {
+			ui.Column(c).Absolute().Top(18).Left(20).Width(258).
+				Padding(16, 18).Radius(18).Gap(9).
+				Background(colPanelBg).
+				Border(1, colPanelBorder).
+				Shadow(0, 14, 34, 0, ui.RGBA(0, 0, 0, 0.45)).
+				Children(func() {
+					// 标题 + FPS
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+						ui.Text(c, "星尘梦境 · 圣诞树").FontSize(13).FontWeight(600).TextColor(colGoldText)
+						ui.Box(c).Padding(2, 8).Radius(999).
+							Background(ui.RGBA(253, 230, 138, 0.10)).
+							Border(1, ui.RGBA(253, 230, 138, 0.28)).
+							Children(func() {
+								ui.Text(c, m.scene.fpsLabel).FontSize(10).TextColor(colGoldText)
+							})
+					})
+
+					// 星尘动画
+					ui.Text(c, "星尘动画").FontSize(11).TextColor(colMutedText)
+					ui.Row(c).FillWidth().Gap(7).Children(func() {
+						if hudButton(c, "btn-gather", "螺旋盘旋复原", !m.scene.scattered, "重播螺旋盘旋汇聚动画与音效 (R)") {
+							m.scene.replay(m.scene.scattered)
+							m.showToast("重播螺旋星尘汇聚", false)
+						}
+						if hudButton(c, "btn-scatter", "化作银河星云", m.scene.scattered, "将圣诞树粒子散开为银河星云") {
+							m.scene.markInteraction()
+							m.scene.scattered = true
+						}
+					})
+
+					// 梦境氛围色块
+					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
+						ui.Text(c, "梦境氛围").FontSize(11).TextColor(colMutedText)
+						ui.Text(c, "快捷键 C").FontSize(10).TextColor(colMutedText)
+					})
+					ui.Row(c).FillWidth().Gap(7).Children(func() {
+						for idx, th := range themes {
+							active := idx == m.scene.themeIdx
+							sw := ui.ButtonBase(c.Key("sw-"+th.key)).
+								Grow(1).Height(24).Radius(8).
+								LinearGradient(ui.LinearGradient{
+									Angle: 135,
+									Stops: []ui.GradientStop{
+										{Color: th.swatchColors[0], At: 0},
+										{Color: th.swatchColors[1], At: 0.55},
+										{Color: th.swatchColors[2], At: 1},
+									},
+								}).
+								Cursor(ui.CursorPointer).
+								Tooltip(th.label + " (C 轮换)")
+							if active {
+								sw.Border(2, ui.RGB(255, 255, 255))
+							} else {
+								sw.Border(1, ui.RGBA(255, 255, 255, 0.25))
+							}
+							if sw.Clicked() {
+								m.scene.setTheme(idx, false)
+							}
+						}
+					})
+
+					// 旋转韵律
+					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
+						ui.Text(c, "旋转韵律").FontSize(11).TextColor(colMutedText)
+						ui.Text(c, fmt.Sprintf("%.1fx", m.scene.rotSpeed)).FontSize(11).TextColor(colCreamText)
+					})
+					if ui.Slider(c.Key("sl-speed"), &m.scene.rotSpeed, 0, 2.2).FillWidth().Changed() {
+						m.scene.markInteraction()
+					}
+
+					// 漫天雪舞
+					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
+						ui.Text(c, "漫天雪舞").FontSize(11).TextColor(colMutedText)
+						ui.Text(c, fmt.Sprintf("%d", int(math.Round(m.scene.snowCount)))).FontSize(11).TextColor(colCreamText)
+					})
+					if ui.Slider(c.Key("sl-snow"), &m.scene.snowCount, 0, 340).FillWidth().Changed() {
+						m.scene.markInteraction()
+						m.scene.initSnow()
+					}
+
+					// 暂停 / 全屏
+					ui.Row(c).FillWidth().Gap(7).Children(func() {
+						pLabel := "暂停 (Space)"
+						if m.scene.paused {
+							pLabel = "继续 (Space)"
+						}
+						if hudButton(c, "btn-pause", pLabel, m.scene.paused, "暂停或继续动画 (Space)") {
+							m.scene.paused = !m.scene.paused
+						}
+						if hudButton(c, "btn-full", "全屏 (F)", false, "切换全屏沉浸模式 (F)") {
+							go m.ctrl.ToggleMainFullscreen()
+						}
+					})
+
+					// 快捷操作提示
+					ui.Divider(c).Opacity(0.25)
+					ui.Text(c, "• 拖拽 360° 惯性环绕 · 双击 / 0 复位\n• 单击绽放星花 · 滚轮限位缩放\n• C 换色 · R 重播 · S 音效 · M 八音盒\n• Space 暂停 · H 面板 · F 全屏").
+						FontSize(10.5).LineHeight(1.55).TextColor(colMutedText)
+				})
+		}
+
+		// 4. 底部诗意标题
+		ui.Column(c).Absolute().Bottom(24).Left(0).Right(0).AlignItems(ui.Center).Gap(4).Children(func() {
+			ui.Text(c, "MERRY CHRISTMAS").FontSize(28).FontWeight(300).LetterSpacing(8).TextColor(ui.RGBA(253, 232, 178, 0.92))
+			ui.Text(c, "STARDUST & WINTER LIGHT").FontSize(10.5).LetterSpacing(4.5).TextColor(ui.RGBA(235, 228, 215, 0.48))
+		})
+
+		// 5. 轻量状态提示 Toast
+		if m.toastText != "" && time.Now().Before(m.toastUntil) {
+			ui.Row(c).Absolute().Top(64).Left(0).Right(0).Justify(ui.Center).Children(func() {
+				toastPill(c, m.toastText, m.toastCyan)
+			})
+		}
+	})
+}
+
+// widgetViewState 管理透明桌面挂件窗口状态与悬浮工具栏。
+type widgetViewState struct {
+	ctrl       *AppController
+	win        *mygo.Window
+	scene      *treeScene
+	toastText  string
+	toastUntil time.Time
+	toastCyan  bool
+	pulseUntil time.Time
+	pulseCyan  bool
+}
+
+func newWidgetViewState(ctrl *AppController) *widgetViewState {
+	st := ctrl.GetState()
+	wv := &widgetViewState{
+		ctrl: ctrl,
+	}
+	wv.scene = newTreeScene(true, st.TreeZoom, ctrl.sound)
+	wv.scene.clickThrough = st.ClickThrough
+	wv.scene.onToast = wv.showToast
+	wv.scene.onZoomChange = func(z float64) {
+		go ctrl.SetTreeZoom(z)
+	}
+	return wv
+}
+
+func (w *widgetViewState) showToast(text string, cyan bool) {
+	w.toastText = text
+	w.toastCyan = cyan
+	w.toastUntil = time.Now().Add(1800 * time.Millisecond)
+	if w.win != nil {
+		w.win.Invalidate()
+		win := w.win
+		time.AfterFunc(1850*time.Millisecond, func() {
+			win.Invalidate()
+		})
+	}
+}
+
+func (w *widgetViewState) triggerPulse(cyan bool) {
+	w.pulseCyan = cyan
+	w.pulseUntil = time.Now().Add(560 * time.Millisecond)
+	if w.win != nil {
+		w.win.Invalidate()
+		win := w.win
+		time.AfterFunc(600*time.Millisecond, func() {
+			win.Invalidate()
+		})
+	}
+}
+
+func (w *widgetViewState) handleInput(ev ui.InputEvent) bool {
+	if ev.Kind == ui.InputKeyDown && ev.Mods&(ui.Ctrl|ui.Alt|ui.Super) == 0 && !ev.Repeat {
+		switch ev.PhysicalKey {
+		case ui.KeyC:
+			w.scene.cycleTheme(true)
+			return true
+		case ui.KeyR:
+			w.scene.replay(false)
+			w.showToast("重播螺旋星尘汇聚", false)
+			return true
+		case ui.KeyS:
+			on := w.ctrl.sound.ToggleSfx()
+			if on {
+				w.showToast("汇聚音效：已开启", false)
+			} else {
+				w.showToast("汇聚音效：已静音", false)
+			}
+			return true
+		case ui.Key0:
+			w.scene.resetView(false)
+			return true
+		}
+	}
+	return w.scene.handlePointer(ev)
+}
+
+func (w *widgetViewState) view(c *ui.Context) {
+	st := w.ctrl.GetState()
+	w.scene.clickThrough = st.ClickThrough
+
+	root := ui.Box(c).Fill().Radius(20).
+		Focusable().
+		HandleInput(w.handleInput).
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			w.scene.draw(p, r)
+		})
+	if w.scene.dragging {
+		root.Cursor(ui.CursorGrabbing)
+	} else {
+		root.Cursor(ui.CursorGrab)
+	}
+
+	// 状态变化时的轻量边缘流光反馈
+	if time.Now().Before(w.pulseUntil) {
+		bc := colGoldBorder
+		if w.pulseCyan {
+			bc = colCyanBorder
+		}
+		root.Border(1.5, bc)
+	}
+
+	hovered := root.Hovered()
+
+	root.Children(func() {
+		if st.ClickThrough {
+			// 鼠标穿透模式下仅右上角“取消穿透”胶囊响应点击（坐标与 SetInputRegion 精确对齐）
+			btn := ui.ButtonBase(c.Key("btn-unghost")).
+				Absolute().Top(10).Right(10).Width(84).Height(28).
+				Radius(999).Center().
+				Background(ui.RGBA(8, 12, 26, 0.72)).
+				Border(1, colGoldBorder).
+				Cursor(ui.CursorPointer).
+				Tooltip("取消鼠标穿透，恢复完整交互 (Alt+Shift+T)")
+			if btn.Hovered() {
+				btn.Background(colPanelBgDark)
+			}
+			btn.Children(func() {
+				ui.Text(c, "取消穿透").FontSize(11).TextColor(colGoldText)
+			})
+			if btn.Clicked() {
+				w.showToast("已恢复挂件交互", false)
+				w.triggerPulse(false)
+				go w.ctrl.SetClickThrough(false)
+			}
+		} else if hovered {
+			// 悬停挂件时浮现的紧凑控制条，平时完全隐形
+			ui.Row(c).Absolute().Top(10).Left(0).Right(0).Justify(ui.Center).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(2).Padding(4, 7).Radius(999).
+					Background(colPanelBgDark).
+					Border(1, ui.RGBA(255, 245, 225, 0.24)).
+					Shadow(0, 8, 20, 0, ui.RGBA(0, 0, 0, 0.45)).
+					Children(func() {
+						ui.Box(c.Key("drag-handle")).Padding(3, 6).DragWindow().
+							Cursor(ui.CursorMove).
+							Tooltip("按住拖动挂件位置（自动记忆跨屏坐标与缩放）").
+							Children(func() {
+								ui.Text(c, "⠿").FontSize(12).TextColor(colGoldText)
+							})
+
+						ui.Box(c).Width(1).Height(12).Background(ui.RGBA(255, 255, 255, 0.2))
+
+						if widgetToolBtn(c, "wt-theme", "换色", "循环切换配色氛围 (C)") {
+							w.scene.cycleTheme(true)
+						}
+						if widgetToolBtn(c, "wt-replay", "重播", "重播螺旋星尘汇聚动画与音效 (R)") {
+							w.scene.replay(false)
+							w.showToast("重播螺旋星尘汇聚", false)
+						}
+						scaleLabel := fmt.Sprintf("%d%%", int(math.Round(st.WidgetScale*100)))
+						if widgetToolBtn(c, "wt-scale", scaleLabel, "切换挂件尺寸比例（85% / 100% / 125%，并自动记忆）") {
+							nextIdx := 0
+							for i, preset := range widgetScalePresets {
+								if preset > st.WidgetScale+0.03 {
+									nextIdx = i
+									break
+								}
+							}
+							nextScale := widgetScalePresets[nextIdx]
+							w.showToast(fmt.Sprintf("挂件尺寸：%d%%", int(math.Round(nextScale*100))), false)
+							w.triggerPulse(false)
+							go w.ctrl.SetWidgetScale(nextScale)
+						}
+						if widgetToolBtn(c, "wt-ghost", "穿透", "开启鼠标穿透并自动进入低功耗节能 (Alt+Shift+T)") {
+							w.showToast("穿透已开启 · 节能中 (Alt+Shift+T 取消)", true)
+							w.triggerPulse(true)
+							go w.ctrl.SetClickThrough(true)
+						}
+						if widgetToolBtn(c, "wt-main", "主窗口", "展开完整主窗口 (Alt+Shift+P)") {
+							go w.ctrl.ShowMain()
+						}
+					})
+			})
+		}
+
+		// 底部轻量状态胶囊 Toast
+		if w.toastText != "" && time.Now().Before(w.toastUntil) {
+			ui.Row(c).Absolute().Bottom(14).Left(0).Right(0).Justify(ui.Center).Children(func() {
+				toastPill(c, w.toastText, w.toastCyan)
+			})
+		}
+	})
+}
+
+func pillButton(c *ui.Context, key, label string, active bool, tip string) bool {
+	btn := ui.ButtonBase(c.Key(key)).
+		Padding(7, 14).Radius(999).
+		Cursor(ui.CursorPointer).
+		Tooltip(tip)
+	if active {
+		btn.Gradient(colBtnActive1, colBtnActive2, 135).Border(1, colGoldBorder)
+	} else {
+		btn.Background(colPanelBg).Border(1, colPanelBorder)
+	}
+	if btn.Hovered() {
+		btn.Border(1, colGoldBorder)
+		if !active {
+			btn.Background(colPanelBgDark)
+		}
+	}
+	txtCol := colCreamText
+	if active {
+		txtCol = ui.Hex("#fff8e7")
+	}
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(12).TextColor(txtCol)
+	})
+	return btn.Clicked()
+}
+
+func hudButton(c *ui.Context, key, label string, active bool, tip string) bool {
+	btn := ui.ButtonBase(c.Key(key)).
+		Grow(1).Padding(7, 8).Radius(10).Center().
+		Cursor(ui.CursorPointer).
+		Tooltip(tip)
+	if active {
+		btn.Gradient(colBtnActive1, colBtnActive2, 135).Border(1, colGoldBorder)
+	} else {
+		btn.Background(colBtnBg).Border(1, ui.RGBA(255, 255, 255, 0.12))
+	}
+	if btn.Hovered() {
+		btn.Border(1, ui.RGBA(255, 240, 200, 0.45))
+		if !active {
+			btn.Background(colBtnHover)
+		}
+	}
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(11.5).TextColor(colCreamText)
+	})
+	return btn.Clicked()
+}
+
+func widgetToolBtn(c *ui.Context, key, label, tip string) bool {
+	btn := ui.ButtonBase(c.Key(key)).
+		Padding(4, 7).Radius(999).
+		Cursor(ui.CursorPointer).
+		Tooltip(tip)
+	if btn.Hovered() {
+		btn.Background(ui.RGBA(255, 255, 255, 0.18))
+	}
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(11).TextColor(colCreamText)
+	})
+	return btn.Clicked()
+}
+
+func toastPill(c *ui.Context, text string, cyan bool) {
+	border := colGoldBorder
+	dot := colGoldText
+	if cyan {
+		border = colCyanBorder
+		dot = ui.Hex("#7dd3fc")
+	}
+	ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(5, 13).Radius(999).
+		Background(colPanelBgDark).
+		Border(1, border).
+		Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.45)).
+		Children(func() {
+			ui.Box(c).Size(6, 6).Radius(999).Background(dot)
+			ui.Text(c, text).FontSize(11.5).TextColor(ui.Hex("#fff8e7"))
+		})
+}
