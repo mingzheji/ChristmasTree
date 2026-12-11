@@ -54,6 +54,10 @@ go test ./...
 
 # 打包桌面可执行文件与安装包（Windows / macOS）
 go tool mygo build
+
+# Windows 一键测试 + 打包（加 -Run 构建后自动启动）
+./scripts/build.ps1
+./scripts/build.ps1 -Run
 ```
 
 打包产物默认输出在 `build/` 目录下（如 `build/windows-amd64/ChristmasTree.exe` 及安装程序）。

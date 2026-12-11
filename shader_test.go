@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -114,5 +115,91 @@ func TestWidgetCornersTransparentAndButtonsClickable(t *testing.T) {
 		if c.A != 0 {
 			t.Fatalf("widget corner (%d,%d) not transparent in lightBgBoost mode: rgba=(%d,%d,%d,%d)", pt[0], pt[1], c.R, c.G, c.B, c.A)
 		}
+	}
+}
+
+func TestMusicTrackSwitching(t *testing.T) {
+	if len(melodyTracks) < 2 {
+		t.Fatalf("expected at least 2 melody tracks, got %d", len(melodyTracks))
+	}
+	ctrl := newAppController()
+	defer ctrl.sound.StopAll()
+
+	if ctrl.sound.TrackLabel() != "平安夜" {
+		t.Fatalf("expected initial track 平安夜, got %s", ctrl.sound.TrackLabel())
+	}
+	next := ctrl.NextMusicTrack()
+	if next != "铃儿响叮当" {
+		t.Fatalf("expected next track 铃儿响叮当, got %s", next)
+	}
+	if !ctrl.sound.MusicEnabled() {
+		t.Fatal("expected music to auto-start on NextMusicTrack")
+	}
+	if ctrl.GetState().MusicTrack != 1 {
+		t.Fatalf("expected state.MusicTrack=1, got %d", ctrl.GetState().MusicTrack)
+	}
+	back := ctrl.NextMusicTrack()
+	if back != "平安夜" {
+		t.Fatalf("expected cycling back to 平安夜, got %s", back)
+	}
+}
+
+func TestMainWindowGestures(t *testing.T) {
+	ctrl := newAppController()
+	defer ctrl.sound.StopAll()
+	scene := newTreeScene(false, 0, 0, false, ctrl.sound)
+
+	// 1. 右划切换下一套主题
+	scene.handlePointer(ui.InputEvent{Kind: ui.InputPointerDown, Button: 1, X: 300, Y: 300})
+	scene.handlePointer(ui.InputEvent{Kind: ui.InputPointerMove, Button: 1, X: 420, Y: 305})
+	scene.handlePointer(ui.InputEvent{Kind: ui.InputPointerUp, Button: 1, X: 460, Y: 308})
+	if scene.themeIdx != 1 {
+		t.Fatalf("expected right swipe to advance theme to 1, got %d", scene.themeIdx)
+	}
+
+	// 2. 左划回到上一套主题
+	scene.handlePointer(ui.InputEvent{Kind: ui.InputPointerDown, Button: 1, X: 460, Y: 300})
+	scene.handlePointer(ui.InputEvent{Kind: ui.InputPointerMove, Button: 1, X: 350, Y: 302})
+	scene.handlePointer(ui.InputEvent{Kind: ui.InputPointerUp, Button: 1, X: 300, Y: 304})
+	if scene.themeIdx != 0 {
+		t.Fatalf("expected left swipe to return theme to 0, got %d", scene.themeIdx)
+	}
+
+	// 3. 上划化作银河星云
+	scene.handlePointer(ui.InputEvent{Kind: ui.InputPointerDown, Button: 1, X: 400, Y: 420})
+	scene.handlePointer(ui.InputEvent{Kind: ui.InputPointerMove, Button: 1, X: 404, Y: 320})
+	scene.handlePointer(ui.InputEvent{Kind: ui.InputPointerUp, Button: 1, X: 406, Y: 260})
+	if !scene.scattered {
+		t.Fatal("expected up swipe to scatter tree into nebula")
+	}
+
+	// 4. 下划螺旋复原
+	scene.handlePointer(ui.InputEvent{Kind: ui.InputPointerDown, Button: 1, X: 400, Y: 260})
+	scene.handlePointer(ui.InputEvent{Kind: ui.InputPointerMove, Button: 1, X: 402, Y: 340})
+	scene.handlePointer(ui.InputEvent{Kind: ui.InputPointerUp, Button: 1, X: 405, Y: 420})
+	if scene.scattered {
+		t.Fatal("expected down swipe to gather tree back")
+	}
+
+	// 5. 画圈识别
+	var circle []gesturePt
+	for i := 0; i <= 24; i++ {
+		ang := float64(i) / 24.0 * math.Pi * 2.0
+		circle = append(circle, gesturePt{
+			x: 500 + math.Cos(ang)*75,
+			y: 360 + math.Sin(ang)*75,
+		})
+	}
+	if got := recognizeGesture(circle); got != "circle" {
+		t.Fatalf("expected circle gesture, got %q", got)
+	}
+
+	// 6. 触控板双指横向滑动旋转
+	rotBefore := scene.rotY
+	if !scene.handlePointer(ui.InputEvent{Kind: ui.InputScroll, Precise: true, DX: 40, DY: 2}) {
+		t.Fatal("expected horizontal touchpad scroll to be handled")
+	}
+	if scene.rotY <= rotBefore {
+		t.Fatalf("expected rotY to increase on horizontal scroll, before=%v after=%v", rotBefore, scene.rotY)
 	}
 }

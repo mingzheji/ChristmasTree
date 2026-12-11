@@ -108,10 +108,14 @@ func (m *mainViewState) registerShortcuts(c *ui.Context) {
 	c.OnWindowShortcut(0, ui.KeyM, func() {
 		on := m.ctrl.sound.ToggleMusic()
 		if on {
-			m.showToast("圣诞八音盒：已开启", false)
+			m.showToast("圣诞八音盒："+m.ctrl.sound.TrackLabel(), false)
 		} else {
 			m.showToast("圣诞八音盒：已关闭", false)
 		}
+	})
+	c.OnWindowShortcut(0, ui.KeyN, func() {
+		label := m.ctrl.NextMusicTrack()
+		m.showToast("♪ 切换曲目："+label, false)
 	})
 	c.OnWindowShortcut(0, ui.Key0, func() {
 		m.scene.resetView(false)
@@ -178,10 +182,16 @@ func (m *mainViewState) view(c *ui.Context) {
 			if pillButton(c, "btn-music", musicLabel, musicOn, "开关圣诞八音盒旋律 (M)") {
 				on := m.ctrl.sound.ToggleMusic()
 				if on {
-					m.showToast("圣诞八音盒：已开启", false)
+					m.showToast("圣诞八音盒："+m.ctrl.sound.TrackLabel(), false)
 				} else {
 					m.showToast("圣诞八音盒：已关闭", false)
 				}
+			}
+
+			trackLabel := "♫ " + m.ctrl.sound.TrackLabel()
+			if pillButton(c, "btn-track", trackLabel, musicOn, "切换八音盒曲目：平安夜 / 铃儿响叮当 (N)") {
+				label := m.ctrl.NextMusicTrack()
+				m.showToast("♪ 切换曲目："+label, false)
 			}
 
 			hudLabel := "显示面板 (H)"
@@ -296,7 +306,7 @@ func (m *mainViewState) view(c *ui.Context) {
 
 					// 快捷操作提示
 					ui.Divider(c).Opacity(0.25)
-					ui.Text(c, "• 拖拽 360° 惯性环绕 · 双击 / 0 复位\n• 单击绽放星花 · 滚轮限位缩放\n• C 换色 · R 重播 · S 音效 · M 八音盒\n• Space 暂停 · H 面板 · F 全屏").
+					ui.Text(c, "• 左键拖拽 360° 环绕 · 双击 / 0 复位\n• 右键手势：左右换色 · 上散下聚 · 画圈重播\n• 滚轮缩放 · 触控板双指横划旋转\n• C 换色 · R 重播 · S 音效 · M/N 音乐与切歌\n• Space 暂停 · H 面板 · F 全屏").
 						FontSize(10.5).LineHeight(1.55).TextColor(colMutedText)
 				})
 		}
@@ -389,10 +399,14 @@ func (w *widgetViewState) registerShortcuts(c *ui.Context) {
 	c.OnWindowShortcut(0, ui.KeyM, func() {
 		on := w.ctrl.sound.ToggleMusic()
 		if on {
-			w.showToast("圣诞八音盒：已开启 · 节拍光效联动", false)
+			w.showToast("圣诞八音盒："+w.ctrl.sound.TrackLabel()+" · 节拍联动", false)
 		} else {
 			w.showToast("圣诞八音盒：已关闭", false)
 		}
+	})
+	c.OnWindowShortcut(0, ui.KeyN, func() {
+		label := w.ctrl.NextMusicTrack()
+		w.showToast("♪ 切换曲目："+label, false)
 	})
 	c.OnWindowShortcut(0, ui.Key0, func() {
 		w.scene.resetView(false)

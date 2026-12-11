@@ -17,7 +17,14 @@ type melodyNote struct {
 	bass float64
 }
 
-var christmasMelody = []melodyNote{
+type melodyTrack struct {
+	key   string
+	label string
+	notes []melodyNote
+}
+
+// 平安夜 (Silent Night)
+var silentNightMelody = []melodyNote{
 	{392.0, 620 * time.Millisecond, 196.0}, {440.0, 270 * time.Millisecond, 0}, {392.0, 440 * time.Millisecond, 0}, {329.63, 1150 * time.Millisecond, 130.81},
 	{392.0, 620 * time.Millisecond, 196.0}, {440.0, 270 * time.Millisecond, 0}, {392.0, 440 * time.Millisecond, 0}, {329.63, 1150 * time.Millisecond, 130.81},
 	{587.33, 740 * time.Millisecond, 196.0}, {587.33, 390 * time.Millisecond, 0}, {493.88, 1080 * time.Millisecond, 246.94},
@@ -27,6 +34,52 @@ var christmasMelody = []melodyNote{
 	{587.33, 740 * time.Millisecond, 196.0}, {587.33, 360 * time.Millisecond, 0}, {659.25, 560 * time.Millisecond, 0}, {587.33, 280 * time.Millisecond, 0}, {493.88, 420 * time.Millisecond, 0},
 	{523.25, 960 * time.Millisecond, 130.81}, {659.25, 1160 * time.Millisecond, 196.0},
 	{523.25, 560 * time.Millisecond, 130.81}, {392.0, 320 * time.Millisecond, 0}, {329.63, 460 * time.Millisecond, 0}, {392.0, 560 * time.Millisecond, 196.0}, {349.23, 320 * time.Millisecond, 0}, {293.66, 460 * time.Millisecond, 0}, {261.63, 1550 * time.Millisecond, 130.81},
+}
+
+// 铃儿响叮当 (Jingle Bells - C Major, 欢快清脆八音盒编排)
+var jingleBellsMelody = []melodyNote{
+	// 副歌第一句: Jingle bells, jingle bells, jingle all the way
+	{659.25, 290 * time.Millisecond, 130.81}, {659.25, 290 * time.Millisecond, 0}, {659.25, 560 * time.Millisecond, 196.0},
+	{659.25, 290 * time.Millisecond, 130.81}, {659.25, 290 * time.Millisecond, 0}, {659.25, 560 * time.Millisecond, 196.0},
+	{659.25, 290 * time.Millisecond, 130.81}, {783.99, 290 * time.Millisecond, 0}, {523.25, 410 * time.Millisecond, 130.81}, {587.33, 190 * time.Millisecond, 0},
+	{659.25, 980 * time.Millisecond, 130.81},
+
+	// 副歌第二句: Oh what fun it is to ride in a one-horse open sleigh
+	{698.46, 290 * time.Millisecond, 174.61}, {698.46, 290 * time.Millisecond, 0}, {698.46, 410 * time.Millisecond, 174.61}, {698.46, 190 * time.Millisecond, 0},
+	{698.46, 290 * time.Millisecond, 130.81}, {659.25, 290 * time.Millisecond, 0}, {659.25, 290 * time.Millisecond, 130.81}, {659.25, 160 * time.Millisecond, 0}, {659.25, 160 * time.Millisecond, 0},
+	{659.25, 290 * time.Millisecond, 146.83}, {587.33, 290 * time.Millisecond, 0}, {587.33, 290 * time.Millisecond, 196.0}, {659.25, 290 * time.Millisecond, 0},
+	{587.33, 560 * time.Millisecond, 196.0}, {783.99, 580 * time.Millisecond, 196.0},
+
+	// 副歌第三句: Jingle bells, jingle bells, jingle all the way
+	{659.25, 290 * time.Millisecond, 130.81}, {659.25, 290 * time.Millisecond, 0}, {659.25, 560 * time.Millisecond, 196.0},
+	{659.25, 290 * time.Millisecond, 130.81}, {659.25, 290 * time.Millisecond, 0}, {659.25, 560 * time.Millisecond, 196.0},
+	{659.25, 290 * time.Millisecond, 130.81}, {783.99, 290 * time.Millisecond, 0}, {523.25, 410 * time.Millisecond, 130.81}, {587.33, 190 * time.Millisecond, 0},
+	{659.25, 980 * time.Millisecond, 130.81},
+
+	// 副歌第四句: Oh what fun it is to ride in a one-horse open sleigh!
+	{698.46, 290 * time.Millisecond, 174.61}, {698.46, 290 * time.Millisecond, 0}, {698.46, 410 * time.Millisecond, 174.61}, {698.46, 190 * time.Millisecond, 0},
+	{698.46, 290 * time.Millisecond, 130.81}, {659.25, 290 * time.Millisecond, 0}, {659.25, 290 * time.Millisecond, 130.81}, {659.25, 160 * time.Millisecond, 0}, {659.25, 160 * time.Millisecond, 0},
+	{783.99, 290 * time.Millisecond, 196.0}, {783.99, 290 * time.Millisecond, 0}, {698.46, 290 * time.Millisecond, 196.0}, {587.33, 290 * time.Millisecond, 0},
+	{523.25, 1180 * time.Millisecond, 130.81},
+
+	// 主歌一段: Dashing through the snow...
+	{392.00, 290 * time.Millisecond, 130.81}, {659.25, 290 * time.Millisecond, 0}, {587.33, 290 * time.Millisecond, 196.0}, {523.25, 290 * time.Millisecond, 0}, {392.00, 860 * time.Millisecond, 130.81},
+	{392.00, 290 * time.Millisecond, 130.81}, {659.25, 290 * time.Millisecond, 0}, {587.33, 290 * time.Millisecond, 196.0}, {523.25, 290 * time.Millisecond, 0}, {440.00, 860 * time.Millisecond, 174.61},
+	{440.00, 290 * time.Millisecond, 174.61}, {698.46, 290 * time.Millisecond, 0}, {659.25, 290 * time.Millisecond, 196.0}, {587.33, 290 * time.Millisecond, 0}, {493.88, 860 * time.Millisecond, 196.0},
+	{783.99, 290 * time.Millisecond, 196.0}, {783.99, 290 * time.Millisecond, 0}, {698.46, 290 * time.Millisecond, 196.0}, {587.33, 290 * time.Millisecond, 0}, {659.25, 920 * time.Millisecond, 130.81},
+
+	// 主歌二段: Bells on bobtail ring...
+	{392.00, 290 * time.Millisecond, 130.81}, {659.25, 290 * time.Millisecond, 0}, {587.33, 290 * time.Millisecond, 196.0}, {523.25, 290 * time.Millisecond, 0}, {392.00, 860 * time.Millisecond, 130.81},
+	{392.00, 290 * time.Millisecond, 130.81}, {659.25, 290 * time.Millisecond, 0}, {587.33, 290 * time.Millisecond, 196.0}, {523.25, 290 * time.Millisecond, 0}, {440.00, 860 * time.Millisecond, 174.61},
+	{440.00, 290 * time.Millisecond, 174.61}, {698.46, 290 * time.Millisecond, 0}, {659.25, 290 * time.Millisecond, 196.0}, {587.33, 290 * time.Millisecond, 0},
+	{783.99, 290 * time.Millisecond, 196.0}, {783.99, 290 * time.Millisecond, 0}, {783.99, 290 * time.Millisecond, 196.0}, {783.99, 290 * time.Millisecond, 0},
+	{880.00, 290 * time.Millisecond, 174.61}, {783.99, 290 * time.Millisecond, 0}, {698.46, 290 * time.Millisecond, 196.0}, {587.33, 290 * time.Millisecond, 0},
+	{523.25, 1180 * time.Millisecond, 130.81},
+}
+
+var melodyTracks = []melodyTrack{
+	{key: "silent-night", label: "平安夜", notes: silentNightMelody},
+	{key: "jingle-bells", label: "铃儿响叮当", notes: jingleBellsMelody},
 }
 
 // musicBeatState 记录当前八音盒敲击音符的实时节拍与音高信息，供视觉渲染做光效联动。
@@ -43,6 +96,7 @@ type soundEngine struct {
 	mu            sync.Mutex
 	sfxOn         bool
 	musicOn       bool
+	trackIdx      int
 	assembleSnd   *audio.Sound
 	assemblePl    *audio.Player
 	noteCache     map[uint64]*audio.Sound
@@ -58,11 +112,72 @@ func newSoundEngine() *soundEngine {
 	audio.SetLatency(audio.LatencyInteractive)
 	se := &soundEngine{
 		sfxOn:     true,
-		noteCache: make(map[uint64]*audio.Sound, 24),
+		noteCache: make(map[uint64]*audio.Sound, 40),
 	}
 	// 预先合成粒子汇聚成圣诞树的三段式音效，首次播放零延迟
 	se.assembleSnd = synthAssembleSound()
 	return se
+}
+
+func (se *soundEngine) TrackIdx() int {
+	se.mu.Lock()
+	defer se.mu.Unlock()
+	return se.trackIdx
+}
+
+func (se *soundEngine) TrackLabel() string {
+	se.mu.Lock()
+	idx := se.trackIdx
+	se.mu.Unlock()
+	if idx < 0 || idx >= len(melodyTracks) {
+		idx = 0
+	}
+	return melodyTracks[idx].label
+}
+
+func (se *soundEngine) SetTrack(idx int) string {
+	if len(melodyTracks) == 0 {
+		return ""
+	}
+	idx = ((idx % len(melodyTracks)) + len(melodyTracks)) % len(melodyTracks)
+
+	se.mu.Lock()
+	se.trackIdx = idx
+	se.musicNoteIdx = 0
+	wasPlaying := se.musicOn
+	if wasPlaying {
+		if se.musicStopCh != nil {
+			close(se.musicStopCh)
+		}
+		ch := make(chan struct{})
+		se.musicStopCh = ch
+		se.mu.Unlock()
+		go se.runMusicLoop(ch)
+		return melodyTracks[idx].label
+	}
+	se.mu.Unlock()
+	return melodyTracks[idx].label
+}
+
+// NextTrack 切换到下一首八音盒曲目；若当前未播放则自动开启播放。
+func (se *soundEngine) NextTrack() (string, bool) {
+	if len(melodyTracks) == 0 {
+		return "", false
+	}
+	se.mu.Lock()
+	nextIdx := (se.trackIdx + 1) % len(melodyTracks)
+	se.trackIdx = nextIdx
+	se.musicNoteIdx = 0
+	if se.musicStopCh != nil {
+		close(se.musicStopCh)
+	}
+	se.musicOn = true
+	ch := make(chan struct{})
+	se.musicStopCh = ch
+	se.mu.Unlock()
+
+	go se.runMusicLoop(ch)
+	return melodyTracks[nextIdx].label, true
 }
 
 func (se *soundEngine) SfxEnabled() bool {
@@ -170,7 +285,8 @@ func (se *soundEngine) StopAll() {
 func (se *soundEngine) runMusicLoop(stopCh <-chan struct{}) {
 	for {
 		se.mu.Lock()
-		n := christmasMelody[se.musicNoteIdx%len(christmasMelody)]
+		track := melodyTracks[se.trackIdx%len(melodyTracks)]
+		n := track.notes[se.musicNoteIdx%len(track.notes)]
 		se.musicNoteIdx++
 		se.mu.Unlock()
 
@@ -182,7 +298,7 @@ func (se *soundEngine) runMusicLoop(stopCh <-chan struct{}) {
 		if se.musicOn {
 			se.noteSeq++
 			se.lastNoteAt = time.Now()
-			se.lastNotePitch = clampFloat((n.freq-260.0)/400.0, 0, 1)
+			se.lastNotePitch = clampFloat((n.freq-260.0)/620.0, 0, 1)
 			se.lastNoteBass = n.bass > 0
 		}
 		se.mu.Unlock()

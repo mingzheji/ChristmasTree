@@ -1,10 +1,8 @@
-# Dependencies & caches
-node_modules/
+# Caches & local tooling
 .cache/
 .mygo/
 
 # Build outputs
-dist/
 build/
 *.exe
 

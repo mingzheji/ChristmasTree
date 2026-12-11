@@ -536,6 +536,10 @@ type musicWave struct {
 	color               rgb3
 }
 
+type gesturePt struct {
+	x, y float64
+}
+
 type treeScene struct {
 	isWidget bool
 	audio    *soundEngine
@@ -577,6 +581,8 @@ type treeScene struct {
 	defaultZoom  float64
 
 	dragging        bool
+	gesturing       bool
+	gesturePts      []gesturePt
 	downX, downY    float32
 	lastX, lastY    float32
 	dragVelY        float64
@@ -1369,6 +1375,10 @@ func (s *treeScene) cycleTheme(notify bool) {
 	s.setTheme((s.themeIdx+1)%len(themes), notify)
 }
 
+func (s *treeScene) prevTheme(notify bool) {
+	s.setTheme((s.themeIdx-1+len(themes))%len(themes), notify)
+}
+
 func getStairPos(prog, offsetA, offsetR, offsetY float64) (float64, float64, float64) {
 	clamped := clampFloat(prog, 0, 1)
 	ang := clamped*stairTurns*math.Pi*2 + offsetA
@@ -1517,9 +1527,134 @@ func (s *treeScene) applyZoomFactor(factor float64) {
 	}
 }
 
+func recognizeGesture(pts []gesturePt) string {
+	n := len(pts)
+	if n == 0 {
+		return ""
+	}
+	start := pts[0]
+	end := pts[n-1]
+	dx := end.x - start.x
+	dy := end.y - start.y
+	endDist := math.Hypot(dx, dy)
+
+	totalLen := 0.0
+	minX, maxX := start.x, start.x
+	minY, maxY := start.y, start.y
+	sumX, sumY := start.x, start.y
+	for i := 1; i < n; i++ {
+		totalLen += math.Hypot(pts[i].x-pts[i-1].x, pts[i].y-pts[i-1].y)
+		if pts[i].x < minX {
+			minX = pts[i].x
+		}
+		if pts[i].x > maxX {
+			maxX = pts[i].x
+		}
+		if pts[i].y < minY {
+			minY = pts[i].y
+		}
+		if pts[i].y > maxY {
+			maxY = pts[i].y
+		}
+		sumX += pts[i].x
+		sumY += pts[i].y
+	}
+
+	if totalLen < 20 && endDist < 16 {
+		return "tap"
+	}
+
+	spanX := maxX - minX
+	spanY := maxY - minY
+
+	// 画圈识别：路径足够长、包围盒有一定尺寸、起终点相对闭合且绕质心累计旋转超过 218°
+	if n >= 8 && totalLen >= 140 && spanX >= 42 && spanY >= 42 && endDist <= totalLen*0.46 {
+		cx := sumX / float64(n)
+		cy := sumY / float64(n)
+		totalAngle := 0.0
+		prevAng := math.Atan2(pts[0].y-cy, pts[0].x-cx)
+		for i := 1; i < n; i++ {
+			ang := math.Atan2(pts[i].y-cy, pts[i].x-cx)
+			da := ang - prevAng
+			for da > math.Pi {
+				da -= math.Pi * 2
+			}
+			for da < -math.Pi {
+				da += math.Pi * 2
+			}
+			totalAngle += da
+			prevAng = ang
+		}
+		if math.Abs(totalAngle) >= 3.8 {
+			return "circle"
+		}
+	}
+
+	// 四向滑动识别
+	if endDist >= 64 && endDist >= totalLen*0.50 {
+		adx := math.Abs(dx)
+		ady := math.Abs(dy)
+		if adx >= ady*1.25 {
+			if dx > 0 {
+				return "right"
+			}
+			return "left"
+		}
+		if ady >= adx*1.25 {
+			if dy < 0 {
+				return "up"
+			}
+			return "down"
+		}
+	}
+
+	return ""
+}
+
+func (s *treeScene) finishGesture() {
+	g := recognizeGesture(s.gesturePts)
+	switch g {
+	case "tap":
+		pt := s.gesturePts[len(s.gesturePts)-1]
+		s.spawnSoftBloom(pt.x, pt.y)
+	case "circle":
+		s.replay(s.scattered)
+		if s.onToast != nil {
+			s.onToast("✦ 手势：画圈重播螺旋汇聚", false)
+		}
+	case "right":
+		s.cycleTheme(false)
+		if s.onToast != nil {
+			s.onToast("✦ 手势右划：切换氛围 · "+s.theme().label, false)
+		}
+	case "left":
+		s.prevTheme(false)
+		if s.onToast != nil {
+			s.onToast("✦ 手势左划：切换氛围 · "+s.theme().label, false)
+		}
+	case "up":
+		s.markInteraction()
+		s.scattered = true
+		if s.onToast != nil {
+			s.onToast("✦ 手势上划：化作银河星云", false)
+		}
+	case "down":
+		s.replay(s.scattered)
+		if s.onToast != nil {
+			s.onToast("✦ 手势下划：螺旋盘旋复原", false)
+		}
+	}
+}
+
 func (s *treeScene) handlePointer(ev ui.InputEvent) bool {
 	switch ev.Kind {
 	case ui.InputPointerDown:
+		if !s.isWidget && ev.Button == 1 {
+			s.markInteraction()
+			s.gesturing = true
+			s.gesturePts = append(s.gesturePts[:0], gesturePt{x: float64(ev.X), y: float64(ev.Y)})
+			return true
+		}
 		if ev.Button != 0 {
 			return false
 		}
@@ -1538,6 +1673,30 @@ func (s *treeScene) handlePointer(ev ui.InputEvent) bool {
 
 	case ui.InputPointerMove:
 		s.markInteraction()
+		if s.gesturing {
+			px, py := float64(ev.X), float64(ev.Y)
+			if len(s.gesturePts) == 0 {
+				s.gesturePts = append(s.gesturePts, gesturePt{x: px, y: py})
+			} else {
+				last := s.gesturePts[len(s.gesturePts)-1]
+				if math.Hypot(px-last.x, py-last.y) >= 4.0 && len(s.gesturePts) < 256 {
+					s.gesturePts = append(s.gesturePts, gesturePt{x: px, y: py})
+				}
+			}
+			if len(s.wandTrail) < 180 {
+				sp := spriteGlow
+				if rand.Float64() < 0.42 {
+					sp = spriteFlare
+				}
+				s.wandTrail = append(s.wandTrail, wandDust{
+					x: px + randRange(-3, 3), y: py + randRange(-3, 3),
+					vx: randRange(-0.25, 0.25), vy: randRange(-0.45, 0.12),
+					size: randRange(7.5, 15.0), alpha: 0.92,
+					color: s.curVis.star[0], sprite: sp,
+				})
+			}
+			return true
+		}
 		if s.dragging {
 			dx := float64(ev.X - s.lastX)
 			dy := float64(ev.Y - s.lastY)
@@ -1567,6 +1726,15 @@ func (s *treeScene) handlePointer(ev ui.InputEvent) bool {
 		return false
 
 	case ui.InputPointerUp:
+		if s.gesturing && (ev.Button == 1 || ev.Canceled) {
+			s.gesturing = false
+			if !ev.Canceled {
+				s.gesturePts = append(s.gesturePts, gesturePt{x: float64(ev.X), y: float64(ev.Y)})
+				s.finishGesture()
+			}
+			s.gesturePts = s.gesturePts[:0]
+			return true
+		}
 		if s.dragging {
 			if !ev.Canceled && math.Hypot(float64(ev.X-s.downX), float64(ev.Y-s.downY)) < 6 {
 				s.spawnSoftBloom(float64(ev.X), float64(ev.Y))
@@ -1577,6 +1745,13 @@ func (s *treeScene) handlePointer(ev ui.InputEvent) bool {
 		return false
 
 	case ui.InputScroll:
+		// 触控板双指横向滑动：主窗平滑旋转 3D 圣诞树
+		if !s.isWidget && ev.Precise && ev.DX != 0 && math.Abs(float64(ev.DX)) > math.Abs(float64(ev.DY))*1.15 {
+			s.markInteraction()
+			s.rotY += float64(ev.DX) * 0.0085
+			s.dragVelY = clampFloat(s.dragVelY*0.5+float64(ev.DX)*0.0028*0.5, -0.095, 0.095)
+			return true
+		}
 		if ev.DY == 0 {
 			return false
 		}
@@ -2515,6 +2690,21 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			rot = float32(s.time*0.4 + sn.phase)
 		}
 		s.pushQuad(float32(ox+sn.x), float32(oy+sn.y), sz, sz, col, float32(snAlpha), sp, rot, glowMode)
+	}
+
+	// 右键魔法星轨手势实时预览
+	if s.gesturing && len(s.gesturePts) >= 2 {
+		nPts := len(s.gesturePts)
+		for i := 0; i < nPts; i++ {
+			pt := s.gesturePts[i]
+			prog := float32(i+1) / float32(nPts)
+			sz := float32(6.5 + prog*9.0)
+			sp := spriteGlow
+			if i == nPts-1 || i%5 == 0 {
+				sp = spriteFlare
+			}
+			s.pushQuad(float32(ox+pt.x), float32(oy+pt.y), sz, sz, vis.star[0], 0.35+prog*0.58, sp, 0, glowMode)
+		}
 	}
 
 	// 鼠标仙女棒星尘拖尾

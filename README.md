@@ -43,4 +43,8 @@ go test ./...
 
 # Build desktop executable & installer (Windows / macOS)
 go tool mygo build
+
+# Windows one-click test + build (and optionally launch with -Run)
+./scripts/build.ps1
+./scripts/build.ps1 -Run
 ```

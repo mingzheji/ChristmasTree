@@ -30,6 +30,7 @@ type AppState struct {
 	AlwaysOnTop  bool    `json:"alwaysOnTop"`
 	LightBgBoost bool    `json:"lightBgBoost"`
 	ThemeIdx     int     `json:"themeIdx"`
+	MusicTrack   int     `json:"musicTrack"`
 	WidgetScale  float64 `json:"widgetScale"`
 	TreeZoom     float64 `json:"treeZoom"`
 	DisplayScale float64 `json:"displayScale"`
@@ -56,6 +57,7 @@ type widgetPrefs struct {
 	TreeZoom           float64 `json:"treeZoom"`
 	LightBgBoost       bool    `json:"lightBgBoost"`
 	ThemeIdx           int     `json:"themeIdx"`
+	MusicTrack         int     `json:"musicTrack"`
 	DisplayID          int64   `json:"displayId"`
 	DisplayScaleFactor float64 `json:"displayScaleFactor"`
 	RelX               float64 `json:"relX"`
@@ -246,13 +248,18 @@ func (c *AppController) loadPrefs() {
 	if p.ThemeIdx < 0 || p.ThemeIdx >= len(themes) {
 		p.ThemeIdx = 0
 	}
+	if p.MusicTrack < 0 || p.MusicTrack >= len(melodyTracks) {
+		p.MusicTrack = 0
+	}
 	c.mu.Lock()
 	c.prefs = p
 	c.state.WidgetScale = p.WidgetScale
 	c.state.TreeZoom = p.TreeZoom
 	c.state.LightBgBoost = p.LightBgBoost
 	c.state.ThemeIdx = p.ThemeIdx
+	c.state.MusicTrack = p.MusicTrack
 	c.mu.Unlock()
+	c.sound.SetTrack(p.MusicTrack)
 }
 
 func (c *AppController) savePrefsNow() {
@@ -769,6 +776,17 @@ func (c *AppController) SetThemeIdx(idx int) {
 	c.prefs.ThemeIdx = idx
 	c.mu.Unlock()
 	c.scheduleSavePrefs()
+}
+
+func (c *AppController) NextMusicTrack() string {
+	label, _ := c.sound.NextTrack()
+	idx := c.sound.TrackIdx()
+	c.mu.Lock()
+	c.state.MusicTrack = idx
+	c.prefs.MusicTrack = idx
+	c.mu.Unlock()
+	c.scheduleSavePrefs()
+	return label
 }
 
 func (c *AppController) SetLightBgBoostFromUI(enabled bool) {
