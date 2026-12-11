@@ -20,6 +20,7 @@ type AppMode string
 const (
 	ModeMain   AppMode = "main"   // 完整主窗口
 	ModeWidget AppMode = "widget" // 常驻桌面透明挂件
+	ModeHidden AppMode = "hidden" // 仅驻留系统托盘（已取消桌面常驻）
 )
 
 // AppState 窗口与挂件共享状态。
@@ -27,6 +28,8 @@ type AppState struct {
 	Mode         AppMode `json:"mode"`
 	ClickThrough bool    `json:"clickThrough"`
 	AlwaysOnTop  bool    `json:"alwaysOnTop"`
+	LightBgBoost bool    `json:"lightBgBoost"`
+	ThemeIdx     int     `json:"themeIdx"`
 	WidgetScale  float64 `json:"widgetScale"`
 	TreeZoom     float64 `json:"treeZoom"`
 	DisplayScale float64 `json:"displayScale"`
@@ -36,6 +39,8 @@ const (
 	widgetBaseWidth  = 360
 	widgetBaseHeight = 460
 	widgetMargin     = 24
+	unghostBtnSize   = 22
+	unghostBtnMargin = 10
 	minWidgetScale   = 0.75
 	maxWidgetScale   = 1.50
 	minTreeZoom      = 0.56
@@ -49,6 +54,8 @@ type widgetPrefs struct {
 	Y                  int     `json:"y"`
 	WidgetScale        float64 `json:"widgetScale"`
 	TreeZoom           float64 `json:"treeZoom"`
+	LightBgBoost       bool    `json:"lightBgBoost"`
+	ThemeIdx           int     `json:"themeIdx"`
 	DisplayID          int64   `json:"displayId"`
 	DisplayScaleFactor float64 `json:"displayScaleFactor"`
 	RelX               float64 `json:"relX"`
@@ -236,10 +243,15 @@ func (c *AppController) loadPrefs() {
 	if p.TreeZoom > 0 {
 		p.TreeZoom = clampFloat(p.TreeZoom, minTreeZoom, maxTreeZoom)
 	}
+	if p.ThemeIdx < 0 || p.ThemeIdx >= len(themes) {
+		p.ThemeIdx = 0
+	}
 	c.mu.Lock()
 	c.prefs = p
 	c.state.WidgetScale = p.WidgetScale
 	c.state.TreeZoom = p.TreeZoom
+	c.state.LightBgBoost = p.LightBgBoost
+	c.state.ThemeIdx = p.ThemeIdx
 	c.mu.Unlock()
 }
 
@@ -323,7 +335,12 @@ func (c *AppController) updateWidgetInputRegion(widgetWin *mygo.Window, enabled 
 	if enabled {
 		w, _ := widgetSizeForScale(scale)
 		widgetWin.SetInputRegion([]mygo.Rectangle{
-			{X: max(8, w-94), Y: 10, Width: 84, Height: 28},
+			{
+				X:      max(4, w-unghostBtnSize-unghostBtnMargin),
+				Y:      unghostBtnMargin,
+				Width:  unghostBtnSize,
+				Height: unghostBtnSize,
+			},
 		})
 	} else {
 		widgetWin.SetInputRegion(nil)
@@ -451,7 +468,7 @@ func (c *AppController) createWidgetWindow(targetDisplay mygo.Display) (*mygo.Wi
 			return
 		}
 		e.PreventDefault()
-		win.Hide()
+		go c.UnpinFromDesktop()
 	})
 
 	return win, wv, wd
@@ -542,6 +559,37 @@ func (c *AppController) PinToDesktop() {
 		c.topmostGuard.Stop()
 		widgetWin.SetAlwaysOnTop(false)
 	}
+	c.syncPinMenuChecked(true)
+}
+
+func (c *AppController) UnpinFromDesktop() {
+	c.topmostGuard.Stop()
+
+	c.mu.Lock()
+	if c.state.Mode == ModeWidget {
+		c.state.Mode = ModeHidden
+	}
+	oldWidget := c.widgetWin
+	c.widgetWin = nil
+	c.widgetView = nil
+	c.mu.Unlock()
+
+	if oldWidget != nil {
+		oldWidget.Hide()
+		oldWidget.Destroy()
+	}
+	c.syncPinMenuChecked(false)
+}
+
+func (c *AppController) syncPinMenuChecked(checked bool) {
+	c.mu.Lock()
+	menu := c.trayMenu
+	c.mu.Unlock()
+	if menu != nil {
+		if item := menu.ItemByID("pin-to-desktop"); item != nil {
+			item.SetChecked(checked)
+		}
+	}
 }
 
 func (c *AppController) ShowMain() {
@@ -576,6 +624,7 @@ func (c *AppController) ShowMain() {
 		oldWidget.Hide()
 		oldWidget.Destroy()
 	}
+	c.syncPinMenuChecked(false)
 }
 
 func (c *AppController) ToggleMode() {
@@ -708,6 +757,65 @@ func (c *AppController) SetTreeZoom(zoom float64) {
 	c.state.TreeZoom = clamped
 	c.prefs.TreeZoom = clamped
 	c.mu.Unlock()
+	c.scheduleSavePrefs()
+}
+
+func (c *AppController) SetThemeIdx(idx int) {
+	if idx < 0 || idx >= len(themes) {
+		return
+	}
+	c.mu.Lock()
+	c.state.ThemeIdx = idx
+	c.prefs.ThemeIdx = idx
+	c.mu.Unlock()
+	c.scheduleSavePrefs()
+}
+
+func (c *AppController) SetLightBgBoostFromUI(enabled bool) {
+	c.mu.Lock()
+	c.state.LightBgBoost = enabled
+	c.prefs.LightBgBoost = enabled
+	menu := c.trayMenu
+	c.mu.Unlock()
+
+	if menu != nil {
+		go func() {
+			if item := menu.ItemByID("light-bg-boost"); item != nil {
+				item.SetChecked(enabled)
+			}
+		}()
+	}
+	c.scheduleSavePrefs()
+}
+
+func (c *AppController) SetLightBgBoost(enabled bool) {
+	c.mu.Lock()
+	c.state.LightBgBoost = enabled
+	c.prefs.LightBgBoost = enabled
+	widgetWin := c.widgetWin
+	wv := c.widgetView
+	menu := c.trayMenu
+	c.mu.Unlock()
+
+	if widgetWin != nil {
+		widgetWin.Update(func() {
+			if wv != nil {
+				wv.scene.setLightBgBoost(enabled)
+				if enabled {
+					wv.showToast("浅色背景增强：已开启（宝石高对比）", false)
+					wv.triggerPulse(false)
+				} else {
+					wv.showToast("浅色背景增强：已关闭", false)
+					wv.triggerPulse(false)
+				}
+			}
+		})
+	}
+	if menu != nil {
+		if item := menu.ItemByID("light-bg-boost"); item != nil {
+			item.SetChecked(enabled)
+		}
+	}
 	c.scheduleSavePrefs()
 }
 
@@ -847,6 +955,7 @@ func (c *AppController) setupWindowsAndTray() {
 	c.mu.Lock()
 	c.iconPNG = iconPNG
 	initScale := c.state.WidgetScale
+	initLightBg := c.state.LightBgBoost
 	c.mu.Unlock()
 
 	// 启动时仅创建主窗口（纯原生 GPU 渲染，零 WebView2 进程）
@@ -866,8 +975,17 @@ func (c *AppController) setupWindowsAndTray() {
 			Click: func(*mygo.MenuItem, *mygo.Window) { go c.ShowMain() },
 		},
 		{
-			Label: "常驻桌面挂件 (Alt+Shift+P)",
-			Click: func(*mygo.MenuItem, *mygo.Window) { go c.PinToDesktop() },
+			ID:      "pin-to-desktop",
+			Label:   "常驻桌面挂件 (Alt+Shift+P)",
+			Type:    mygo.MenuItemCheckbox,
+			Checked: false,
+			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
+				if item.Checked {
+					go c.PinToDesktop()
+				} else {
+					go c.UnpinFromDesktop()
+				}
+			},
 		},
 		mygo.Separator(),
 		{
@@ -908,6 +1026,15 @@ func (c *AppController) setupWindowsAndTray() {
 			Checked: false,
 			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
 				go c.SetClickThrough(item.Checked)
+			},
+		},
+		{
+			ID:      "light-bg-boost",
+			Label:   "挂件浅色背景增强（白底更清晰）",
+			Type:    mygo.MenuItemCheckbox,
+			Checked: initLightBg,
+			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
+				go c.SetLightBgBoost(item.Checked)
 			},
 		},
 		{

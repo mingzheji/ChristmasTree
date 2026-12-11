@@ -25,16 +25,19 @@ var (
 )
 
 const (
-	spriteGlow      float32 = 0
-	spriteFlare     float32 = 1
-	spriteBokeh     float32 = 2
-	spriteSnowflake float32 = 3
-	spriteSoftDisc  float32 = 4
-	spriteRing      float32 = 5
+	spriteGlow       float32 = 0
+	spriteFlare      float32 = 1
+	spriteBokeh      float32 = 2
+	spriteSnowflake  float32 = 3
+	spriteSoftDisc   float32 = 4
+	spriteRing       float32 = 5
+	spriteAnamorphic float32 = 6
 
 	blendAdditive float32 = 0
 	blendWidget   float32 = 1
 	blendNormal   float32 = 2
+
+	themeTransitionDur = 0.75
 
 	treeH   = 590.0
 	baseR   = 250.0
@@ -58,6 +61,101 @@ type rgb3 struct {
 	r, g, b float32
 }
 
+func lerpF32(a, b, t float32) float32 {
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
+	return a + (b-a)*t
+}
+
+func lerpRGB(a, b rgb3, t float32) rgb3 {
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
+	return rgb3{
+		r: a.r + (b.r-a.r)*t,
+		g: a.g + (b.g-a.g)*t,
+		b: a.b + (b.b-a.b)*t,
+	}
+}
+
+type themeVisuals struct {
+	bgTop        rgb3
+	bgMid        rgb3
+	bgBot        rgb3
+	aurora1      rgb3
+	aurora1A     float32
+	aurora2      rgb3
+	aurora2A     float32
+	aurora3      rgb3
+	aurora3A     float32
+	moon         rgb3
+	star         [3]rgb3
+	firefly      rgb3
+	ring         rgb3
+	mist         rgb3
+	widgetShade  rgb3
+	widgetShadeA float32
+}
+
+func visualsFromTheme(t *themeConfig, light bool) themeVisuals {
+	v := themeVisuals{
+		bgTop:        t.bgTop,
+		bgMid:        t.bgMid,
+		bgBot:        t.bgBot,
+		aurora1:      t.aurora1,
+		aurora1A:     t.aurora1A,
+		aurora2:      t.aurora2,
+		aurora2A:     t.aurora2A,
+		aurora3:      t.aurora3,
+		aurora3A:     t.aurora3A,
+		moon:         t.moon,
+		firefly:      t.firefly,
+		ring:         t.ring,
+		mist:         t.mist,
+		widgetShade:  t.widgetShade,
+		widgetShadeA: t.widgetShadeA,
+	}
+	stars := t.star
+	if light {
+		v.firefly = t.light.firefly
+		v.ring = t.light.ring
+		v.mist = t.light.mist
+		stars = t.light.star
+	}
+	for i := 0; i < 3 && i < len(stars); i++ {
+		v.star[i] = stars[i]
+	}
+	return v
+}
+
+func lerpThemeVisuals(a, b themeVisuals, u float32) themeVisuals {
+	return themeVisuals{
+		bgTop:        lerpRGB(a.bgTop, b.bgTop, u),
+		bgMid:        lerpRGB(a.bgMid, b.bgMid, u),
+		bgBot:        lerpRGB(a.bgBot, b.bgBot, u),
+		aurora1:      lerpRGB(a.aurora1, b.aurora1, u),
+		aurora1A:     lerpF32(a.aurora1A, b.aurora1A, u),
+		aurora2:      lerpRGB(a.aurora2, b.aurora2, u),
+		aurora2A:     lerpF32(a.aurora2A, b.aurora2A, u),
+		aurora3:      lerpRGB(a.aurora3, b.aurora3, u),
+		aurora3A:     lerpF32(a.aurora3A, b.aurora3A, u),
+		moon:         lerpRGB(a.moon, b.moon, u),
+		star:         [3]rgb3{lerpRGB(a.star[0], b.star[0], u), lerpRGB(a.star[1], b.star[1], u), lerpRGB(a.star[2], b.star[2], u)},
+		firefly:      lerpRGB(a.firefly, b.firefly, u),
+		ring:         lerpRGB(a.ring, b.ring, u),
+		mist:         lerpRGB(a.mist, b.mist, u),
+		widgetShade:  lerpRGB(a.widgetShade, b.widgetShade, u),
+		widgetShadeA: lerpF32(a.widgetShadeA, b.widgetShadeA, u),
+	}
+}
+
 func hexRGB(s string) rgb3 {
 	if len(s) > 0 && s[0] == '#' {
 		s = s[1:]
@@ -71,6 +169,20 @@ func hexRGB(s string) rgb3 {
 		g: float32((v>>8)&0xff) / 255.0,
 		b: float32(v&0xff) / 255.0,
 	}
+}
+
+type lightPalette struct {
+	leaves      []rgb3
+	ribbon      []rgb3
+	ornaments   []rgb3
+	snowCluster []rgb3
+	gifts       []rgb3
+	giftRibbon  rgb3
+	halo        []rgb3
+	star        []rgb3
+	firefly     rgb3
+	ring        rgb3
+	mist        rgb3
 }
 
 type themeConfig struct {
@@ -101,6 +213,7 @@ type themeConfig struct {
 	bokeh        []rgb3
 	widgetShade  rgb3
 	widgetShadeA float32
+	light        lightPalette
 }
 
 func hexSlice(list ...string) []rgb3 {
@@ -136,6 +249,19 @@ var themes = []themeConfig{
 		mist:         hexRGB("#fde68a"),
 		bokeh:        hexSlice("#fde68a", "#93c5fd", "#fbcfe8", "#5eead4"),
 		widgetShade:  hexRGB("#060a1a"), widgetShadeA: 0.50,
+		light: lightPalette{
+			leaves:      hexSlice("#047857", "#059669", "#0f766e", "#15803d", "#d97706", "#b45309"),
+			ribbon:      hexSlice("#d97706", "#f59e0b", "#b45309", "#ca8a04"),
+			ornaments:   hexSlice("#dc2626", "#e11d48", "#d97706", "#2563eb", "#9333ea"),
+			snowCluster: hexSlice("#0284c7", "#0369a1", "#0ea5e9", "#d97706"),
+			gifts:       hexSlice("#dc2626", "#2563eb", "#d97706", "#059669"),
+			giftRibbon:  hexRGB("#b45309"),
+			halo:        hexSlice("#d97706", "#059669", "#0284c7"),
+			star:        hexSlice("#f59e0b", "#d97706", "#b45309"),
+			firefly:     hexRGB("#d97706"),
+			ring:        hexRGB("#b45309"),
+			mist:        hexRGB("#0d9488"),
+		},
 	},
 	{
 		key:          "midnight",
@@ -161,6 +287,19 @@ var themes = []themeConfig{
 		mist:         hexRGB("#38bdf8"),
 		bokeh:        hexSlice("#60a5fa", "#93c5fd", "#fde68a", "#a5b4fc"),
 		widgetShade:  hexRGB("#03091c"), widgetShadeA: 0.54,
+		light: lightPalette{
+			leaves:      hexSlice("#1d4ed8", "#2563eb", "#0284c7", "#0369a1", "#4338ca", "#1e40af"),
+			ribbon:      hexSlice("#0284c7", "#d97706", "#4f46e5", "#0369a1"),
+			ornaments:   hexSlice("#d97706", "#0284c7", "#7c3aed", "#e11d48", "#1d4ed8"),
+			snowCluster: hexSlice("#0369a1", "#0284c7", "#2563eb", "#4f46e5"),
+			gifts:       hexSlice("#1d4ed8", "#7c3aed", "#d97706", "#0284c7"),
+			giftRibbon:  hexRGB("#d97706"),
+			halo:        hexSlice("#2563eb", "#0284c7", "#d97706"),
+			star:        hexSlice("#f59e0b", "#d97706", "#1d4ed8"),
+			firefly:     hexRGB("#0284c7"),
+			ring:        hexRGB("#1d4ed8"),
+			mist:        hexRGB("#0284c7"),
+		},
 	},
 	{
 		key:          "aurora",
@@ -186,6 +325,19 @@ var themes = []themeConfig{
 		mist:         hexRGB("#7dd3fc"),
 		bokeh:        hexSlice("#67e8f9", "#d8b4fe", "#e0f2fe", "#818cf8"),
 		widgetShade:  hexRGB("#040a1d"), widgetShadeA: 0.50,
+		light: lightPalette{
+			leaves:      hexSlice("#0d9488", "#0891b2", "#0284c7", "#7c3aed", "#6366f1", "#0f766e"),
+			ribbon:      hexSlice("#7c3aed", "#0891b2", "#9333ea", "#0284c7"),
+			ornaments:   hexSlice("#9333ea", "#0891b2", "#db2777", "#d97706", "#4f46e5"),
+			snowCluster: hexSlice("#0891b2", "#7c3aed", "#0284c7", "#6366f1"),
+			gifts:       hexSlice("#0d9488", "#9333ea", "#0284c7", "#db2777"),
+			giftRibbon:  hexRGB("#7c3aed"),
+			halo:        hexSlice("#0891b2", "#7c3aed", "#0d9488"),
+			star:        hexSlice("#7c3aed", "#0891b2", "#4f46e5"),
+			firefly:     hexRGB("#0891b2"),
+			ring:        hexRGB("#0891b2"),
+			mist:        hexRGB("#7c3aed"),
+		},
 	},
 	{
 		key:          "sakura",
@@ -211,6 +363,19 @@ var themes = []themeConfig{
 		mist:         hexRGB("#fbcfe8"),
 		bokeh:        hexSlice("#fbcfe8", "#fde68a", "#e9d5ff", "#fda4af"),
 		widgetShade:  hexRGB("#120620"), widgetShadeA: 0.50,
+		light: lightPalette{
+			leaves:      hexSlice("#e11d48", "#db2777", "#be185d", "#f43f5e", "#9333ea", "#d97706"),
+			ribbon:      hexSlice("#d97706", "#e11d48", "#f59e0b", "#9333ea"),
+			ornaments:   hexSlice("#d97706", "#be123c", "#9333ea", "#db2777", "#b45309"),
+			snowCluster: hexSlice("#e11d48", "#9333ea", "#db2777", "#d97706"),
+			gifts:       hexSlice("#e11d48", "#d97706", "#9333ea", "#db2777"),
+			giftRibbon:  hexRGB("#d97706"),
+			halo:        hexSlice("#e11d48", "#d97706", "#9333ea"),
+			star:        hexSlice("#f59e0b", "#d97706", "#e11d48"),
+			firefly:     hexRGB("#db2777"),
+			ring:        hexRGB("#db2777"),
+			mist:        hexRGB("#9333ea"),
+		},
 	},
 	{
 		key:          "emerald",
@@ -236,6 +401,19 @@ var themes = []themeConfig{
 		mist:         hexRGB("#6ee7b7"),
 		bokeh:        hexSlice("#6ee7b7", "#fde047", "#a7f3d0", "#fda4af"),
 		widgetShade:  hexRGB("#041218"), widgetShadeA: 0.50,
+		light: lightPalette{
+			leaves:      hexSlice("#065f46", "#047857", "#059669", "#15803d", "#0f766e", "#16a34a"),
+			ribbon:      hexSlice("#d97706", "#f59e0b", "#ca8a04", "#b45309"),
+			ornaments:   hexSlice("#dc2626", "#d97706", "#e11d48", "#2563eb", "#ca8a04"),
+			snowCluster: hexSlice("#0284c7", "#047857", "#0ea5e9", "#d97706"),
+			gifts:       hexSlice("#dc2626", "#047857", "#d97706", "#2563eb"),
+			giftRibbon:  hexRGB("#d97706"),
+			halo:        hexSlice("#059669", "#d97706", "#047857"),
+			star:        hexSlice("#f59e0b", "#d97706", "#b45309"),
+			firefly:     hexRGB("#d97706"),
+			ring:        hexRGB("#047857"),
+			mist:        hexRGB("#d97706"),
+		},
 	},
 }
 
@@ -261,10 +439,12 @@ type treeParticle struct {
 	tx, ty, tz float64
 	sx, sy, sz float64
 	x, y, z    float64
-	hNorm      float64
-	size       float64
-	color      rgb3
-	phase      float64
+	hNorm       float64
+	size        float64
+	color       rgb3
+	fromColor   rgb3
+	targetColor rgb3
+	phase       float64
 	twinkle    float64
 	flare      bool
 	reflect    bool
@@ -288,7 +468,7 @@ type treeParticle struct {
 
 type haloParticle struct {
 	angle, r, y, speed, bobAmp, size, phase, twinkle float64
-	color                                            rgb3
+	color, fromColor, targetColor                    rgb3
 }
 
 type firefly struct {
@@ -302,7 +482,7 @@ type bgStar struct {
 
 type bokehOrb struct {
 	x, y, r, vx, vy, alpha, phase float64
-	color                         rgb3
+	color, fromColor, targetColor rgb3
 }
 
 type snowFlake struct {
@@ -342,13 +522,18 @@ type baseRune struct {
 }
 
 type giftAnchor struct {
-	x, y, z, r float64
-	color      rgb3
-	colorIdx   int
+	x, y, z, r                    float64
+	color, fromColor, targetColor rgb3
+	colorIdx                      int
 }
 
 type lakeMist struct {
 	angle, radius, y, speed, size, alpha, phase float64
+}
+
+type musicWave struct {
+	radius, maxR, alpha float64
+	color               rgb3
 }
 
 type treeScene struct {
@@ -357,12 +542,28 @@ type treeScene struct {
 
 	width, height float64
 	themeIdx      int
+	curVis        themeVisuals
+	fromVis       themeVisuals
+	toVis         themeVisuals
+	themeBlend    float64
 	rotSpeed      float64
 	snowCount     float64
 	paused        bool
 	scattered     bool
 	gatherNebula  bool
 	clickThrough  bool
+	lightBgBoost  bool
+	widgetHovered bool
+
+	hoverGlow        float64
+	clickTopperPulse float64
+	lastMusicSeq     uint64
+	musicPulse       float64
+	musicGlow        float64
+	musicPitch       float64
+	musicPitchTarget float64
+	musicWaves       []musicWave
+	widgetVivid      float32
 
 	time         float64
 	assembleTime float64
@@ -415,42 +616,53 @@ type treeScene struct {
 	instData   []float32
 
 	// 预查找 Sky Shader Uniforms（零 map 分配）
-	skyVals     *shader.Values
-	uTime       shader.Uniform
-	uEco        shader.Uniform
-	uBgTop      shader.Uniform
-	uBgMid      shader.Uniform
-	uBgBot      shader.Uniform
-	uAurora1    shader.Uniform
-	uAurora2    shader.Uniform
-	uAurora3    shader.Uniform
-	uMoonCol    shader.Uniform
+	skyVals  *shader.Values
+	uTime    shader.Uniform
+	uEco     shader.Uniform
+	uBeat    shader.Uniform
+	uBgTop   shader.Uniform
+	uBgMid   shader.Uniform
+	uBgBot   shader.Uniform
+	uAurora1 shader.Uniform
+	uAurora2 shader.Uniform
+	uAurora3 shader.Uniform
+	uMoonCol shader.Uniform
 
-	onToast      func(string, bool)
-	onZoomChange func(float64)
-	onFpsChange  func()
+	onToast       func(string, bool)
+	onZoomChange  func(float64)
+	onThemeChange func(int)
+	onFpsChange   func()
 }
 
-func newTreeScene(isWidget bool, initialZoom float64, se *soundEngine) *treeScene {
+func newTreeScene(isWidget bool, initialTheme int, initialZoom float64, lightBgBoost bool, se *soundEngine) *treeScene {
 	zMin, zMax, defZ := 0.56, 1.48, 0.76
 	snow := 150.0
 	if isWidget {
-		zMin, zMax, defZ = 0.66, 1.34, 0.88
+		zMin, zMax, defZ = 0.66, 1.34, 0.82
 		snow = 44.0
 	}
 	z := defZ
 	if initialZoom > 0 {
 		z = clampFloat(initialZoom, zMin, zMax)
 	}
+	if initialTheme < 0 || initialTheme >= len(themes) {
+		initialTheme = 0
+	}
+	initVis := visualsFromTheme(&themes[initialTheme], isWidget && lightBgBoost)
 	now := time.Now()
 	s := &treeScene{
 		isWidget:       isWidget,
 		audio:          se,
 		width:          1200,
 		height:         780,
-		themeIdx:       0,
+		themeIdx:       initialTheme,
+		curVis:         initVis,
+		fromVis:        initVis,
+		toVis:          initVis,
+		themeBlend:     1.0,
 		rotSpeed:       1.0,
 		snowCount:      snow,
+		lightBgBoost:   lightBgBoost,
 		tiltX:          defaultTiltX,
 		targetTiltX:    defaultTiltX,
 		zoom:           z,
@@ -468,6 +680,7 @@ func newTreeScene(isWidget bool, initialZoom float64, se *soundEngine) *treeScen
 		skyVals:        skyShader.NewValues(),
 		uTime:          skyShader.Uniform("Time"),
 		uEco:           skyShader.Uniform("Eco"),
+		uBeat:          skyShader.Uniform("Beat"),
 		uBgTop:         skyShader.Uniform("BgTop"),
 		uBgMid:         skyShader.Uniform("BgMid"),
 		uBgBot:         skyShader.Uniform("BgBot"),
@@ -555,15 +768,18 @@ func (s *treeScene) initBackground() {
 	bCols := s.theme().bokeh
 	bokehCount := int(math.Round(26 * clampFloat(s.budgetScale, 0.6, 1.0)))
 	for i := 0; i < bokehCount; i++ {
+		col := pickRGB(bCols)
 		s.bokehOrbs = append(s.bokehOrbs, bokehOrb{
-			x:     randRange(0, s.width),
-			y:     randRange(0, s.height),
-			r:     randRange(26, 92),
-			vx:    randRange(-0.16, 0.16),
-			vy:    randRange(-0.24, -0.04),
-			alpha: randRange(0.05, 0.12),
-			phase: randRange(0, math.Pi*2),
-			color: pickRGB(bCols),
+			x:           randRange(0, s.width),
+			y:           randRange(0, s.height),
+			r:           randRange(26, 92),
+			vx:          randRange(-0.16, 0.16),
+			vy:          randRange(-0.24, -0.04),
+			alpha:       randRange(0.05, 0.12),
+			phase:       randRange(0, math.Pi*2),
+			color:       col,
+			fromColor:   col,
+			targetColor: col,
 		})
 	}
 }
@@ -985,38 +1201,150 @@ func (s *treeScene) createTree(withSound bool) {
 		}
 	}
 
+	s.applyPaletteTargets(true)
+	s.curVis = visualsFromTheme(t, s.useLightPalette())
+	s.fromVis = s.curVis
+	s.toVis = s.curVis
+	s.themeBlend = 1.0
+
 	s.prepareSpiralGather(false, withSound)
 }
 
-func (s *treeScene) applyTheme() {
+func (s *treeScene) useLightPalette() bool {
+	return s.isWidget && s.lightBgBoost
+}
+
+func (s *treeScene) setLightBgBoost(enabled bool) {
+	if s.lightBgBoost == enabled {
+		return
+	}
+	s.lightBgBoost = enabled
+	s.markInteraction()
+	if s.isWidget {
+		s.startThemeTransition()
+	}
+}
+
+func (s *treeScene) applyPaletteTargets(immediate bool) {
 	t := s.theme()
+	light := s.useLightPalette()
+
+	leaves := t.leaves
+	ribbon := t.ribbon
+	ornaments := t.ornaments
+	snowCluster := t.snowCluster
+	gifts := t.gifts
+	giftRibbon := t.giftRibbon
+	halo := t.halo
+	star := t.star
+	if light {
+		leaves = t.light.leaves
+		ribbon = t.light.ribbon
+		ornaments = t.light.ornaments
+		snowCluster = t.light.snowCluster
+		gifts = t.light.gifts
+		giftRibbon = t.light.giftRibbon
+		halo = t.light.halo
+		star = t.light.star
+	}
+
 	for i := range s.treeParticles {
 		p := &s.treeParticles[i]
+		var target rgb3
 		switch p.kind {
 		case kindLeaf:
-			p.color = pickRGB(t.leaves)
+			target = pickRGB(leaves)
 		case kindRibbon:
-			p.color = pickRGB(t.ribbon)
+			target = pickRGB(ribbon)
 		case kindOrnament:
-			p.color = pickRGB(t.ornaments)
+			target = pickRGB(ornaments)
 		case kindSnowCluster:
-			p.color = pickRGB(t.snowCluster)
+			target = pickRGB(snowCluster)
 		case kindGift:
-			p.color = t.gifts[p.giftColorIdx%len(t.gifts)]
+			target = gifts[p.giftColorIdx%len(gifts)]
 		case kindGiftRibbon:
-			p.color = t.giftRibbon
+			target = giftRibbon
 		case kindStar:
-			p.color = pickRGB(t.star)
+			target = pickRGB(star)
+		}
+		if immediate {
+			p.color = target
+			p.fromColor = target
+			p.targetColor = target
+		} else {
+			p.fromColor = p.color
+			p.targetColor = target
 		}
 	}
 	for i := range s.giftAnchors {
-		s.giftAnchors[i].color = t.gifts[s.giftAnchors[i].colorIdx%len(t.gifts)]
+		target := gifts[s.giftAnchors[i].colorIdx%len(gifts)]
+		if immediate {
+			s.giftAnchors[i].color = target
+			s.giftAnchors[i].fromColor = target
+			s.giftAnchors[i].targetColor = target
+		} else {
+			s.giftAnchors[i].fromColor = s.giftAnchors[i].color
+			s.giftAnchors[i].targetColor = target
+		}
 	}
 	for i := range s.haloParticles {
-		s.haloParticles[i].color = pickRGB(t.halo)
+		target := pickRGB(halo)
+		if immediate {
+			s.haloParticles[i].color = target
+			s.haloParticles[i].fromColor = target
+			s.haloParticles[i].targetColor = target
+		} else {
+			s.haloParticles[i].fromColor = s.haloParticles[i].color
+			s.haloParticles[i].targetColor = target
+		}
 	}
 	for i := range s.bokehOrbs {
-		s.bokehOrbs[i].color = pickRGB(t.bokeh)
+		target := pickRGB(t.bokeh)
+		if immediate {
+			s.bokehOrbs[i].color = target
+			s.bokehOrbs[i].fromColor = target
+			s.bokehOrbs[i].targetColor = target
+		} else {
+			s.bokehOrbs[i].fromColor = s.bokehOrbs[i].color
+			s.bokehOrbs[i].targetColor = target
+		}
+	}
+}
+
+func (s *treeScene) startThemeTransition() {
+	t := s.theme()
+	s.fromVis = s.curVis
+	s.toVis = visualsFromTheme(t, s.useLightPalette())
+	s.themeBlend = 0.0
+	s.applyPaletteTargets(false)
+}
+
+func (s *treeScene) advanceThemeTransition(dt float64) {
+	if s.themeBlend >= 1.0 {
+		return
+	}
+	s.themeBlend = min(1.0, s.themeBlend+dt/themeTransitionDur)
+	b := s.themeBlend
+	u := float32(b * b * (3.0 - 2.0*b))
+	if s.themeBlend >= 1.0 {
+		u = 1.0
+	}
+	s.curVis = lerpThemeVisuals(s.fromVis, s.toVis, u)
+	for i := range s.treeParticles {
+		p := &s.treeParticles[i]
+		p.color = lerpRGB(p.fromColor, p.targetColor, u)
+	}
+	for i := range s.giftAnchors {
+		g := &s.giftAnchors[i]
+		g.color = lerpRGB(g.fromColor, g.targetColor, u)
+	}
+	for i := range s.haloParticles {
+		h := &s.haloParticles[i]
+		h.color = lerpRGB(h.fromColor, h.targetColor, u)
+	}
+	for i := range s.bokehOrbs {
+		bk := &s.bokehOrbs[i]
+		bk.color = lerpRGB(bk.fromColor, bk.targetColor, u)
 	}
 }
 
@@ -1025,8 +1353,13 @@ func (s *treeScene) setTheme(idx int, notify bool) {
 		return
 	}
 	s.markInteraction()
-	s.themeIdx = idx
-	s.applyTheme()
+	if idx != s.themeIdx {
+		s.themeIdx = idx
+		s.startThemeTransition()
+		if s.onThemeChange != nil {
+			s.onThemeChange(idx)
+		}
+	}
 	if notify && s.onToast != nil {
 		s.onToast("氛围切换："+s.theme().label, false)
 	}
@@ -1111,7 +1444,14 @@ func (s *treeScene) resetView(silent bool) {
 }
 
 func (s *treeScene) spawnSoftBloom(x, y float64) {
+	s.clickTopperPulse = 1.0
 	t := s.theme()
+	ribbonCols := t.ribbon
+	ornCols := t.ornaments
+	if s.useLightPalette() {
+		ribbonCols = t.light.ribbon
+		ornCols = t.light.ornaments
+	}
 	count := 38
 	if s.isWidget {
 		count = 26
@@ -1121,9 +1461,9 @@ func (s *treeScene) spawnSoftBloom(x, y float64) {
 		spd := randRange(0.5, 3.8)
 		var col rgb3
 		if rand.Float64() < 0.5 {
-			col = pickRGB(t.ribbon)
+			col = pickRGB(ribbonCols)
 		} else {
-			col = pickRGB(t.ornaments)
+			col = pickRGB(ornCols)
 		}
 		sp := spriteGlow
 		u := rand.Float64()
@@ -1287,7 +1627,7 @@ func (s *treeScene) pushQuad(cx, cy, halfW, halfH float32, col rgb3, alpha, kind
 		W: halfW * 2,
 		H: halfH * 2,
 	})
-	s.instData = append(s.instData, col.r, col.g, col.b, alpha, kind, rot, mode, 0)
+	s.instData = append(s.instData, col.r, col.g, col.b, alpha, kind, rot, mode, s.widgetVivid)
 }
 
 func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
@@ -1367,7 +1707,71 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		s.zoom += (s.targetZoom - s.zoom) * (1.0 - math.Exp(-9.0*dt))
 	}
 
+	// 主题色彩平滑渐变（即使暂停时也允许平滑完成换色）
+	s.advanceThemeTransition(dt)
+
+	// 透明挂件悬停/点击微交互光晕与八音盒节拍视觉联动
+	hoverTarget := 0.0
+	if s.isWidget && s.widgetHovered && !s.clickThrough {
+		hoverTarget = 1.0
+	}
+	s.hoverGlow += (hoverTarget - s.hoverGlow) * (1.0 - math.Exp(-7.5*dt))
+	s.clickTopperPulse *= math.Exp(-4.6 * dt)
+	if s.clickTopperPulse < 0.004 {
+		s.clickTopperPulse = 0
+	}
+
+	if s.audio != nil {
+		mb := s.audio.MusicBeat()
+		if mb.active && mb.seq != s.lastMusicSeq {
+			s.lastMusicSeq = mb.seq
+			strength := 0.88
+			if mb.hasBass {
+				strength = 1.18
+			}
+			if strength > s.musicPulse {
+				s.musicPulse = strength
+			}
+			s.musicPitchTarget = mb.pitchNorm
+			if !s.scattered && len(s.musicWaves) < 8 {
+				wCol := s.curVis.ring
+				if mb.hasBass {
+					wCol = s.curVis.star[2]
+				}
+				s.musicWaves = append(s.musicWaves, musicWave{
+					radius: 48,
+					maxR:   335,
+					alpha:  0.46 * strength,
+					color:  wCol,
+				})
+			}
+			// 高音或重拍时从树顶伯利恒之星洒出一小簇金色星屑
+			if !s.paused && !s.scattered && s.assembleTime > stairClimbDur-0.1 && (mb.hasBass || mb.pitchNorm > 0.58) {
+				sparkN := 5
+				if s.isWidget {
+					sparkN = 3
+				}
+				for k := 0; k < sparkN && len(s.spiralSparkles) < 120; k++ {
+					s.spiralSparkles = append(s.spiralSparkles, spiralSparkle{
+						x: randRange(-14, 14), y: topY - 18 + randRange(-6, 6), z: randRange(-14, 14),
+						vy: randRange(0.25, 0.85), size: randRange(2.8, 6.2), alpha: randRange(0.58, 0.92),
+						color: s.curVis.star[k%3],
+					})
+				}
+			}
+		} else if !mb.active {
+			s.lastMusicSeq = 0
+		}
+	}
+	s.musicPulse *= math.Exp(-3.6 * dt)
+	if s.musicPulse < 0.004 {
+		s.musicPulse = 0
+	}
+	s.musicGlow += (min(1.0, s.musicPulse*0.95) - s.musicGlow) * (1.0 - math.Exp(-9.5*dt))
+	s.musicPitch += (s.musicPitchTarget - s.musicPitch) * (1.0 - math.Exp(-10.0*dt))
+
 	t := s.theme()
+	vis := &s.curVis
 	eco := s.ecoLevel
 	w, h := float64(r.W), float64(r.H)
 	ox, oy := float64(r.X), float64(r.Y)
@@ -1375,33 +1779,40 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	cy := oy + h*0.49
 	fov := min(w, h) * 1.04
 	glowMode := blendAdditive
+	s.widgetVivid = 0
 	if s.isWidget {
-		cy = oy + h*0.52
+		cy = oy + h*0.55
 		fov = min(w, h) * 1.15
 		glowMode = blendWidget
+		if s.lightBgBoost {
+			s.widgetVivid = 0.90
+		} else {
+			s.widgetVivid = 0.25
+		}
 	}
 
-	// Pass 1: 主窗口夜空 + 极光 + 新月（GPU Shader 绘制；无 GPU 时回退到原生渐变保证流畅）
+	// Pass 1: 主窗口夜空 + 帘幕极光 + 远景雪山 + 新月（GPU Shader 绘制；无 GPU 时回退到原生渐变）
 	if !s.isWidget {
 		if p.Accelerated() {
 			s.skyVals.
 				Float(s.uTime, float32(s.time)).
 				Float(s.uEco, float32(eco)).
-				Vec3(s.uBgTop, t.bgTop.r, t.bgTop.g, t.bgTop.b).
-				Vec3(s.uBgMid, t.bgMid.r, t.bgMid.g, t.bgMid.b).
-				Vec3(s.uBgBot, t.bgBot.r, t.bgBot.g, t.bgBot.b).
-				Vec4(s.uAurora1, t.aurora1.r, t.aurora1.g, t.aurora1.b, t.aurora1A).
-				Vec4(s.uAurora2, t.aurora2.r, t.aurora2.g, t.aurora2.b, t.aurora2A).
-				Vec4(s.uAurora3, t.aurora3.r, t.aurora3.g, t.aurora3.b, t.aurora3A).
-				Vec3(s.uMoonCol, t.moon.r, t.moon.g, t.moon.b)
+				Float(s.uBeat, float32(s.musicGlow)).
+				Vec3(s.uBgTop, vis.bgTop.r, vis.bgTop.g, vis.bgTop.b).
+				Vec3(s.uBgMid, vis.bgMid.r, vis.bgMid.g, vis.bgMid.b).
+				Vec3(s.uBgBot, vis.bgBot.r, vis.bgBot.g, vis.bgBot.b).
+				Vec4(s.uAurora1, vis.aurora1.r, vis.aurora1.g, vis.aurora1.b, vis.aurora1A).
+				Vec4(s.uAurora2, vis.aurora2.r, vis.aurora2.g, vis.aurora2.b, vis.aurora2A).
+				Vec4(s.uAurora3, vis.aurora3.r, vis.aurora3.g, vis.aurora3.b, vis.aurora3A).
+				Vec3(s.uMoonCol, vis.moon.r, vis.moon.g, vis.moon.b)
 			skyShader.Draw(p, r, shader.Options{Values: s.skyVals})
 		} else {
 			p.FillGradient(r, ui.LinearGradient{
 				Angle: 180,
 				Stops: []ui.GradientStop{
-					{Color: ui.RGB(uint8(t.bgTop.r*255), uint8(t.bgTop.g*255), uint8(t.bgTop.b*255)), At: 0},
-					{Color: ui.RGB(uint8(t.bgMid.r*255), uint8(t.bgMid.g*255), uint8(t.bgMid.b*255)), At: 0.56},
-					{Color: ui.RGB(uint8(t.bgBot.r*255), uint8(t.bgBot.g*255), uint8(t.bgBot.b*255)), At: 1},
+					{Color: ui.RGB(uint8(vis.bgTop.r*255), uint8(vis.bgTop.g*255), uint8(vis.bgTop.b*255)), At: 0},
+					{Color: ui.RGB(uint8(vis.bgMid.r*255), uint8(vis.bgMid.g*255), uint8(vis.bgMid.b*255)), At: 0.56},
+					{Color: ui.RGB(uint8(vis.bgBot.r*255), uint8(vis.bgBot.g*255), uint8(vis.bgBot.b*255)), At: 1},
 				},
 			}, 0)
 		}
@@ -1499,16 +1910,31 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	cosY, sinY := math.Cos(s.rotY), math.Sin(s.rotY)
 	cosX, sinX := math.Cos(s.tiltX), math.Sin(s.tiltX)
 
-	// 树身核心辉光 + 底座三层全息星环 + 礼盒接地柔光
+	// 树身核心辉光 + 底座三层全息星环 + 八音盒光波 + 礼盒接地柔光
 	if !s.scattered {
-		// 透明桌面挂件：仅在树心区域铺极轻柔且严格限制在树轮廓内的微暗托底，确保边缘完全透明无黑块
+		// 仅在深底挂件模式下铺极淡暗晕；浅色/白底模式改用贴合圆锥轮廓的极柔主题色树冠内衬，饱满立体无灰污
 		if s.isWidget {
-			if sx, sy, sc, _, _, ok := s.project(0, 36, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
-				s.pushQuad(float32(sx), float32(sy), float32(195*sc), float32(280*sc), t.widgetShade, t.widgetShadeA*0.48, spriteSoftDisc, 0, blendNormal)
+			if !s.lightBgBoost {
+				if sx, sy, sc, _, _, ok := s.project(0, 36, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
+					s.pushQuad(float32(sx), float32(sy), float32(182*sc), float32(256*sc), vis.widgetShade, vis.widgetShadeA*0.28, spriteSoftDisc, 0, blendNormal)
+				}
+			} else {
+				coneVeils := [4]struct{ y, rx, ry, a float64 }{
+					{topY + 125, 62, 85, 0.14},
+					{topY + 255, 118, 105, 0.15},
+					{topY + 395, 168, 115, 0.14},
+					{botY - 55, 205, 95, 0.12},
+				}
+				for _, cv := range coneVeils {
+					if sx, sy, sc, _, _, ok := s.project(0, cv.y, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
+						s.pushQuad(float32(sx), float32(sy), float32(cv.rx*sc), float32(cv.ry*sc), vis.mist, float32(cv.a*(1-eco*0.2)), spriteSoftDisc, 0, glowMode)
+					}
+				}
 			}
 		}
 
-		breathe := 1.0 + math.Sin(s.time*1.1)*0.06
+		beatBoost := 1.0 + s.musicPulse*0.24
+		breathe := (1.0 + math.Sin(s.time*1.1)*0.06) * (1.0 + s.musicPulse*0.09)
 		spineLayers := [3]struct{ y, r, a float64 }{
 			{topY + 90, 105, 0.12},
 			{10, 195, 0.15},
@@ -1524,14 +1950,14 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			}
 			if sx, sy, sc, _, _, ok := s.project(0, l.y, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
 				rad := float32(l.r * sc * breathe)
-				s.pushQuad(float32(sx), float32(sy), rad, rad, t.ring, float32(l.a*wBoost*(1-eco*0.18)), spriteSoftDisc, 0, glowMode)
-				s.pushQuad(float32(sx), float32(sy), rad*1.12, rad*1.12, t.mist, float32(l.a*0.44*(1-eco*0.25)), spriteSoftDisc, 0, glowMode)
+				s.pushQuad(float32(sx), float32(sy), rad, rad, vis.ring, float32(l.a*wBoost*beatBoost*(1-eco*0.18)), spriteSoftDisc, 0, glowMode)
+				s.pushQuad(float32(sx), float32(sy), rad*1.12, rad*1.12, vis.mist, float32(l.a*0.44*beatBoost*(1-eco*0.25)), spriteSoftDisc, 0, glowMode)
 			}
 		}
 
 		if sx, sy, sc, _, _, ok := s.project(0, floorY, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
 			perspY := clampFloat(0.16+math.Abs(sinX)*0.56, 0.16, 0.56)
-			basePulse := 0.96 + 0.04*math.Sin(s.time*1.4)
+			basePulse := (0.96 + 0.04*math.Sin(s.time*1.4)) * (1.0 + s.musicPulse*0.07)
 			baseRad := float32(305 * sc * basePulse)
 			discA := 0.20
 			innerA := 0.22
@@ -1539,14 +1965,29 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			if s.isWidget {
 				discA, innerA, outerA = 0.28, 0.26, 0.18
 			}
-			s.pushQuad(float32(sx), float32(sy), baseRad, baseRad*float32(perspY), t.ring, float32(discA*(1-eco*0.2)), spriteSoftDisc, 0, glowMode)
+			s.pushQuad(float32(sx), float32(sy), baseRad, baseRad*float32(perspY), vis.ring, float32(discA*beatBoost*(1-eco*0.2)), spriteSoftDisc, 0, glowMode)
 
-			innerR := float32(162 * sc * (0.98 + 0.02*math.Sin(s.time*1.8)))
-			s.pushQuad(float32(sx), float32(sy), innerR, innerR*float32(perspY), t.ring, float32(innerA*(1-eco*0.25)), spriteRing, 0, glowMode)
+			innerR := float32(162 * sc * (0.98 + 0.02*math.Sin(s.time*1.8) + s.musicPulse*0.045))
+			s.pushQuad(float32(sx), float32(sy), innerR, innerR*float32(perspY), vis.ring, float32(innerA*beatBoost*(1-eco*0.25)), spriteRing, 0, glowMode)
 
 			if eco < 0.85 {
-				outerR := float32(250 * sc * (0.98 + 0.02*math.Cos(s.time*1.2)))
-				s.pushQuad(float32(sx), float32(sy), outerR, outerR*float32(perspY), t.mist, float32(outerA*(1-eco*0.3)), spriteRing, 0, glowMode)
+				outerR := float32(250 * sc * (0.98 + 0.02*math.Cos(s.time*1.2) + s.musicPulse*0.03))
+				s.pushQuad(float32(sx), float32(sy), outerR, outerR*float32(perspY), vis.mist, float32(outerA*beatBoost*(1-eco*0.3)), spriteRing, 0, glowMode)
+			}
+
+			// 八音盒音符扩散全息光波环
+			for i := len(s.musicWaves) - 1; i >= 0; i-- {
+				mw := &s.musicWaves[i]
+				if !s.paused {
+					mw.radius += 225.0 * dt
+					mw.alpha *= math.Exp(-2.65 * dt)
+				}
+				if mw.radius > mw.maxR || mw.alpha < 0.012 {
+					s.musicWaves = slices.Delete(s.musicWaves, i, i+1)
+					continue
+				}
+				wr := float32(mw.radius * sc)
+				s.pushQuad(float32(sx), float32(sy), wr, wr*float32(perspY), mw.color, float32(mw.alpha*(1-eco*0.22)), spriteRing, 0, glowMode)
 			}
 
 			giftFade := clampFloat((s.assembleTime-0.35)*0.9, 0, 1)
@@ -1580,7 +2021,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				if s.scattered {
 					a *= 0.35
 				}
-				s.pushQuad(float32(sx), float32(sy), sz, sz*0.42, t.mist, float32(a), spriteBokeh, 0, blendAdditive)
+				s.pushQuad(float32(sx), float32(sy), sz, sz*0.42, vis.mist, float32(a), spriteBokeh, 0, blendAdditive)
 			}
 		}
 	}
@@ -1605,7 +2046,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				a = pulse * 0.18 * (1 - eco*0.25)
 			}
 			sz := float32(rn.size * sc)
-			s.pushQuad(float32(sx), float32(sy), sz, sz, t.ring, float32(a), spriteGlow, 0, glowMode)
+			s.pushQuad(float32(sx), float32(sy), sz, sz, vis.ring, float32(a), spriteGlow, 0, glowMode)
 		}
 	}
 
@@ -1622,7 +2063,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				a *= 0.2
 			}
 			sz := float32(gp.size * sc)
-			s.pushQuad(float32(sx), float32(sy), sz, sz, t.ring, float32(a), spriteGlow, 0, glowMode)
+			s.pushQuad(float32(sx), float32(sy), sz, sz, vis.ring, float32(a), spriteGlow, 0, glowMode)
 		}
 	}
 
@@ -1798,7 +2239,8 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	})
 
 	breathWaveY := 1.0 - math.Mod(s.time*0.24, 1.4)
-	flowSpeed := 0.34 * max(0.45, s.rotSpeed)
+	flowSpeed := 0.34 * max(0.45, s.rotSpeed) * (1.0 + s.musicPulse*0.55)
+	noteBandY := 0.88 - s.musicPitch*0.72
 
 	for _, idx := range s.renderIdx {
 		p := &s.treeParticles[idx]
@@ -1806,6 +2248,18 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		auroraBoost := 1.0
 		if waveDist < 0.16 {
 			auroraBoost = 1.0 + (1.0-waveDist/0.16)*0.38
+		}
+		// 八音盒音高光带：高音点亮树冠上层，低音点亮树身下层与挂饰
+		if s.musicPulse > 0.02 && (p.kind == kindOrnament || p.kind == kindLeaf || p.kind == kindRibbon) {
+			noteDist := math.Abs(p.hNorm - noteBandY)
+			if noteDist < 0.20 {
+				wNote := (1.0 - noteDist/0.20) * s.musicPulse
+				if p.kind == kindOrnament {
+					auroraBoost += wNote * 0.44
+				} else {
+					auroraBoost += wNote * 0.22
+				}
+			}
 		}
 
 		// 近景 / 中景 / 远景分层电影感
@@ -1874,6 +2328,9 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			specMul = 1.24
 		}
 		sz := max(1.5, p.size*p.pscale*depthSize*ribbonBoost*auroraBoost*dofExpand*tipSize*specMul)
+		if s.useLightPalette() {
+			sz *= 1.16
+		}
 
 		sp := spriteGlow
 		rot := float32(0)
@@ -1915,9 +2372,19 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		a := min(1.0, twinkle*baseAlpha*ribbonAlpha*depthAlpha*tipDamp*boostA*p.visAlpha)
 		col := p.color
 		if ribbonHeadFlare {
-			col = whiteRGB
+			if s.useLightPalette() {
+				col = vis.star[0]
+			} else {
+				col = whiteRGB
+			}
 		}
 		s.pushQuad(float32(p.psx), float32(p.psy), float32(sz), float32(sz), col, float32(a), sp, rot, glowMode)
+		// 前景峰值闪烁宝石挂饰叠一层克制的微型横向电影光刃
+		if eco < 0.65 && isFront && p.kind == kindOrnament && twinkle > 0.965 && p.visAlpha > 0.9 {
+			glintW := float32(sz * (2.6 + s.musicPulse*0.9))
+			glintH := float32(max(2.0, sz*0.58))
+			s.pushQuad(float32(p.psx), float32(p.psy), glintW, glintH, col, float32(a*0.36), spriteAnamorphic, 0, glowMode)
+		}
 	}
 
 	// 树身环绕星尘纱幔
@@ -1941,15 +2408,27 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 	}
 
-	// 树顶伯利恒之星辉光（主十字星芒 + 对角反旋星芒）
+	// 树顶伯利恒之星辉光（电影级变形镜头横向光晕 + 主十字星芒 + 对角反旋星芒）
 	if !s.scattered && s.assembleTime > stairClimbDur-0.15 {
 		if sx, sy, sc, _, _, ok := s.project(0, topY-22, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
 			fadeIn := min(1.0, (s.assembleTime-(stairClimbDur-0.15))*1.1)
-			pulse := 1.0 + math.Sin(s.time*2.4)*0.1
+			liveEnergy := s.musicPulse*0.32 + s.hoverGlow*0.18 + s.clickTopperPulse*0.28
+			pulse := 1.0 + math.Sin(s.time*2.4)*0.10 + liveEnergy
 			haloSz := float32(48 * sc * pulse)
-			s.pushQuad(float32(sx), float32(sy), haloSz*0.70, haloSz*0.70, t.star[2], float32(0.18*fadeIn), spriteBokeh, 0, glowMode)
-			s.pushQuad(float32(sx), float32(sy), haloSz, haloSz, t.star[1], float32(0.46*fadeIn), spriteFlare, float32(math.Sin(s.time*0.45)*0.08), glowMode)
-			s.pushQuad(float32(sx), float32(sy), haloSz*0.64, haloSz*0.64, t.star[0], float32(0.24*fadeIn), spriteFlare, float32(math.Pi/4+math.Cos(s.time*0.6)*0.12), glowMode)
+
+			// 1) 柔和焦外光环衬底
+			s.pushQuad(float32(sx), float32(sy), haloSz*0.74, haloSz*0.74, vis.star[2], float32(min(0.45, (0.20+liveEnergy*0.16)*fadeIn)), spriteBokeh, 0, glowMode)
+			// 2) 电影级横向变形镜头光晕（随八音盒节拍 / 挂件悬停优雅延展）
+			anaW := haloSz * float32(2.35+liveEnergy*0.85)
+			anaH := haloSz * float32(0.48+liveEnergy*0.14)
+			if s.isWidget {
+				// 透明挂件中适当收敛横向宽度，确保绝不触碰窗口左右边界
+				anaW = haloSz * float32(1.75+liveEnergy*0.55)
+			}
+			s.pushQuad(float32(sx), float32(sy), anaW, anaH, vis.star[1], float32(min(0.95, (0.58+liveEnergy*0.30)*fadeIn)), spriteAnamorphic, float32(math.Sin(s.time*0.35)*0.03), glowMode)
+			// 3) 主十字钻石星芒 + 对角反旋次星芒
+			s.pushQuad(float32(sx), float32(sy), haloSz, haloSz, vis.star[1], float32(min(0.95, (0.50+liveEnergy*0.24)*fadeIn)), spriteFlare, float32(math.Sin(s.time*0.45)*0.08), glowMode)
+			s.pushQuad(float32(sx), float32(sy), haloSz*0.66, haloSz*0.66, vis.star[0], float32(min(0.85, (0.28+liveEnergy*0.18)*fadeIn)), spriteFlare, float32(math.Pi/4+math.Cos(s.time*0.6)*0.12), glowMode)
 
 			prob := 0.26
 			if s.isWidget {
@@ -1959,7 +2438,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				s.spiralSparkles = append(s.spiralSparkles, spiralSparkle{
 					x: randRange(-16, 16), y: topY - 14 + randRange(-6, 6), z: randRange(-16, 16),
 					vy: randRange(0.35, 0.95), size: randRange(2.4, 5.2), alpha: randRange(0.45, 0.78),
-					color: pickRGB(t.star),
+					color: vis.star[rand.IntN(3)],
 				})
 			}
 		}
@@ -1981,9 +2460,9 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			f.radius = randRange(70, baseR+150)
 		}
 		if sx, sy, sc, _, _, ok := s.project(math.Cos(f.angle)*f.radius, f.y, math.Sin(f.angle)*f.radius, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
-			a := 0.24 + 0.60*(0.5+0.5*math.Sin(s.time*f.twinkle+f.phase))
+			a := (0.24 + 0.60*(0.5+0.5*math.Sin(s.time*f.twinkle+f.phase))) * (1.0 + s.musicPulse*0.22)
 			sz := float32(f.size * sc)
-			s.pushQuad(float32(sx), float32(sy), sz, sz, t.firefly, float32(a), spriteGlow, 0, glowMode)
+			s.pushQuad(float32(sx), float32(sy), sz, sz, vis.firefly, float32(min(1.0, a)), spriteGlow, 0, glowMode)
 		}
 	}
 
@@ -2012,16 +2491,30 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		col := whiteRGB
 		sz := float32(sn.r * 2.1)
 		rot := float32(0)
+		snAlpha := sn.alpha
+		if s.useLightPalette() {
+			col = hexRGB("#38bdf8")
+			snAlpha *= 0.62
+		}
 		if sn.isBokeh {
 			sp = spriteBokeh
-			col = iceRGB
+			if s.useLightPalette() {
+				col = hexRGB("#7dd3fc")
+				snAlpha *= 0.75
+			} else {
+				col = iceRGB
+			}
 			sz = float32(sn.r * 2.4)
 		} else if sn.isFlake {
 			sp = spriteSnowflake
+			if s.useLightPalette() {
+				col = hexRGB("#0284c7")
+				snAlpha = sn.alpha * 0.92
+			}
 			sz = float32(sn.r * 2.8)
 			rot = float32(s.time*0.4 + sn.phase)
 		}
-		s.pushQuad(float32(ox+sn.x), float32(oy+sn.y), sz, sz, col, float32(sn.alpha), sp, rot, glowMode)
+		s.pushQuad(float32(ox+sn.x), float32(oy+sn.y), sz, sz, col, float32(snAlpha), sp, rot, glowMode)
 	}
 
 	// 鼠标仙女棒星尘拖尾
@@ -2077,7 +2570,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 	}
 
-	// 驱动下一帧渲染（挂件节能模式自动降帧到 30/36 FPS）
+	// 驱动下一帧渲染（挂件节能模式自动降帧到 30/36 FPS；暂停期间换色也平滑完成过渡）
 	if !s.paused {
 		if s.isWidget && s.ecoLevel > 0.85 {
 			p.AnimationFrameRate(30)
@@ -2086,5 +2579,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		} else {
 			p.AnimationFrame()
 		}
+	} else if s.themeBlend < 1.0 {
+		p.AnimationFrame()
 	}
 }

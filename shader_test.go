@@ -76,7 +76,7 @@ func TestWidgetCornersTransparentAndButtonsClickable(t *testing.T) {
 		}
 	}
 
-	// 悬停后工具栏按钮应可点击
+	// 悬停后工具栏按钮应可点击（换色、亮底）
 	tr.Move(180, 200)
 	prevTheme := wv.scene.themeIdx
 	if err := tr.Click("换色"); err != nil {
@@ -84,5 +84,35 @@ func TestWidgetCornersTransparentAndButtonsClickable(t *testing.T) {
 	}
 	if wv.scene.themeIdx == prevTheme {
 		t.Fatal("expected theme to change after clicking widget 换色")
+	}
+	if wv.scene.themeBlend >= 1.0 {
+		t.Fatalf("expected smooth theme transition to start (themeBlend < 1), got %v", wv.scene.themeBlend)
+	}
+
+	// 验证平滑换色插值在中途处于起止色之间，结束后精确收敛到目标色
+	midBefore := wv.scene.curVis.ring
+	wv.scene.advanceThemeTransition(themeTransitionDur * 0.5)
+	midAfter := wv.scene.curVis.ring
+	if midAfter == midBefore {
+		t.Fatal("expected curVis.ring to interpolate during theme cross-fade")
+	}
+	wv.scene.advanceThemeTransition(themeTransitionDur)
+	if wv.scene.themeBlend != 1.0 || wv.scene.curVis.ring != themes[wv.scene.themeIdx].ring {
+		t.Fatal("expected theme transition to converge cleanly to target theme")
+	}
+
+	// 开启浅色背景增强后，挂件四角仍必须严格保持全透明 (A == 0)
+	if err := tr.Click("亮底"); err != nil {
+		t.Fatalf("click widget 亮底 failed: %v", err)
+	}
+	if !wv.scene.lightBgBoost {
+		t.Fatal("expected lightBgBoost=true after clicking 亮底")
+	}
+	imgBoost := tr.Image()
+	for _, pt := range corners {
+		c := imgBoost.RGBAAt(pt[0], pt[1])
+		if c.A != 0 {
+			t.Fatalf("widget corner (%d,%d) not transparent in lightBgBoost mode: rgba=(%d,%d,%d,%d)", pt[0], pt[1], c.R, c.G, c.B, c.A)
+		}
 	}
 }

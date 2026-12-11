@@ -29,16 +29,29 @@ var christmasMelody = []melodyNote{
 	{523.25, 560 * time.Millisecond, 130.81}, {392.0, 320 * time.Millisecond, 0}, {329.63, 460 * time.Millisecond, 0}, {392.0, 560 * time.Millisecond, 196.0}, {349.23, 320 * time.Millisecond, 0}, {293.66, 460 * time.Millisecond, 0}, {261.63, 1550 * time.Millisecond, 130.81},
 }
 
+// musicBeatState 记录当前八音盒敲击音符的实时节拍与音高信息，供视觉渲染做光效联动。
+type musicBeatState struct {
+	active    bool
+	seq       uint64
+	pitchNorm float64 // 0 (低音 C4) .. 1 (高音 E5)
+	hasBass   bool
+	ageSec    float64
+}
+
 // soundEngine 使用 mygo/audio 跨平台原生音频（Windows/macOS 通用），合成粒子汇聚音效与圣诞八音盒。
 type soundEngine struct {
-	mu           sync.Mutex
-	sfxOn        bool
-	musicOn      bool
-	assembleSnd  *audio.Sound
-	assemblePl   *audio.Player
-	noteCache    map[uint64]*audio.Sound
-	musicStopCh  chan struct{}
-	musicNoteIdx int
+	mu            sync.Mutex
+	sfxOn         bool
+	musicOn       bool
+	assembleSnd   *audio.Sound
+	assemblePl    *audio.Player
+	noteCache     map[uint64]*audio.Sound
+	musicStopCh   chan struct{}
+	musicNoteIdx  int
+	noteSeq       uint64
+	lastNoteAt    time.Time
+	lastNotePitch float64
+	lastNoteBass  bool
 }
 
 func newSoundEngine() *soundEngine {
@@ -62,6 +75,21 @@ func (se *soundEngine) MusicEnabled() bool {
 	se.mu.Lock()
 	defer se.mu.Unlock()
 	return se.musicOn
+}
+
+func (se *soundEngine) MusicBeat() musicBeatState {
+	se.mu.Lock()
+	defer se.mu.Unlock()
+	if !se.musicOn || se.noteSeq == 0 {
+		return musicBeatState{}
+	}
+	return musicBeatState{
+		active:    true,
+		seq:       se.noteSeq,
+		pitchNorm: se.lastNotePitch,
+		hasBass:   se.lastNoteBass,
+		ageSec:    time.Since(se.lastNoteAt).Seconds(),
+	}
 }
 
 func (se *soundEngine) ToggleSfx() bool {
@@ -149,6 +177,15 @@ func (se *soundEngine) runMusicLoop(stopCh <-chan struct{}) {
 		snd := se.getMelodyNoteSound(n.freq, n.bass)
 		pl := snd.Play()
 		pl.SetVolume(0.75)
+
+		se.mu.Lock()
+		if se.musicOn {
+			se.noteSeq++
+			se.lastNoteAt = time.Now()
+			se.lastNotePitch = clampFloat((n.freq-260.0)/400.0, 0, 1)
+			se.lastNoteBass = n.bass > 0
+		}
+		se.mu.Unlock()
 
 		timer := time.NewTimer(n.dur)
 		select {

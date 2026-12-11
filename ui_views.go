@@ -43,10 +43,13 @@ func newMainViewState(ctrl *AppController) *mainViewState {
 		ctrl:    ctrl,
 		hudOpen: true,
 	}
-	mv.scene = newTreeScene(false, st.TreeZoom, ctrl.sound)
+	mv.scene = newTreeScene(false, st.ThemeIdx, st.TreeZoom, false, ctrl.sound)
 	mv.scene.onToast = mv.showToast
 	mv.scene.onZoomChange = func(z float64) {
 		go ctrl.SetTreeZoom(z)
+	}
+	mv.scene.onThemeChange = func(idx int) {
+		go ctrl.SetThemeIdx(idx)
 	}
 	mv.scene.onFpsChange = func() {
 		if mv.win != nil {
@@ -330,11 +333,14 @@ func newWidgetViewState(ctrl *AppController) *widgetViewState {
 	wv := &widgetViewState{
 		ctrl: ctrl,
 	}
-	wv.scene = newTreeScene(true, st.TreeZoom, ctrl.sound)
+	wv.scene = newTreeScene(true, st.ThemeIdx, st.TreeZoom, st.LightBgBoost, ctrl.sound)
 	wv.scene.clickThrough = st.ClickThrough
 	wv.scene.onToast = wv.showToast
 	wv.scene.onZoomChange = func(z float64) {
 		go ctrl.SetTreeZoom(z)
+	}
+	wv.scene.onThemeChange = func(idx int) {
+		go ctrl.SetThemeIdx(idx)
 	}
 	return wv
 }
@@ -380,6 +386,14 @@ func (w *widgetViewState) registerShortcuts(c *ui.Context) {
 			w.showToast("汇聚音效：已静音", false)
 		}
 	})
+	c.OnWindowShortcut(0, ui.KeyM, func() {
+		on := w.ctrl.sound.ToggleMusic()
+		if on {
+			w.showToast("圣诞八音盒：已开启 · 节拍光效联动", false)
+		} else {
+			w.showToast("圣诞八音盒：已关闭", false)
+		}
+	})
 	c.OnWindowShortcut(0, ui.Key0, func() {
 		w.scene.resetView(false)
 	})
@@ -392,6 +406,7 @@ func (w *widgetViewState) view(c *ui.Context) {
 
 	st := w.ctrl.GetState()
 	w.scene.clickThrough = st.ClickThrough
+	w.scene.setLightBgBoost(st.LightBgBoost)
 
 	root := ui.Box(c).Fill().Radius(20).Background(ui.Transparent)
 
@@ -405,6 +420,7 @@ func (w *widgetViewState) view(c *ui.Context) {
 	}
 
 	hovered := root.Hovered()
+	w.scene.widgetHovered = hovered
 
 	root.Children(func() {
 		// 底层全透明 3D 圣诞树画布（独立兄弟层，绝不拦截顶部悬浮工具栏与取消穿透按钮）
@@ -420,19 +436,27 @@ func (w *widgetViewState) view(c *ui.Context) {
 		}
 
 		if st.ClickThrough {
-			// 鼠标穿透模式下仅右上角“取消穿透”胶囊响应点击（坐标与 SetInputRegion 精确对齐）
+			// 鼠标穿透模式下仅右上角极简小圆点响应点击（22x22，与 SetInputRegion 精确对齐，默认低存在感半透明，悬停再高亮）
 			btn := ui.ButtonBase(c.Key("btn-unghost")).
-				Absolute().Top(10).Right(10).Width(84).Height(28).
+				Absolute().Top(unghostBtnMargin).Right(unghostBtnMargin).
+				Width(unghostBtnSize).Height(unghostBtnSize).
 				Radius(999).Center().
-				Background(ui.RGBA(8, 12, 26, 0.72)).
-				Border(1, colGoldBorder).
 				Cursor(ui.CursorPointer).
 				Tooltip("取消鼠标穿透，恢复完整交互 (Alt+Shift+T)")
+
+			txtCol := ui.RGBA(253, 230, 138, 0.72)
+			if st.LightBgBoost {
+				btn.Background(ui.RGBA(255, 255, 255, 0.52)).Border(1, ui.RGBA(180, 118, 38, 0.42))
+				txtCol = ui.RGBA(168, 98, 22, 0.85)
+			} else {
+				btn.Background(ui.RGBA(8, 12, 26, 0.30)).Border(1, ui.RGBA(253, 224, 148, 0.32))
+			}
 			if btn.Hovered() {
-				btn.Background(colPanelBgDark)
+				btn.Background(colPanelBgDark).Border(1, colGoldBorder)
+				txtCol = colGoldText
 			}
 			btn.Children(func() {
-				ui.Text(c, "取消穿透").FontSize(11).TextColor(colGoldText)
+				ui.Text(c, "解").FontSize(9.5).TextColor(txtCol)
 			})
 			if btn.Clicked() {
 				w.showToast("已恢复挂件交互", false)
@@ -442,12 +466,12 @@ func (w *widgetViewState) view(c *ui.Context) {
 		} else if hovered {
 			// 悬停挂件时浮现的紧凑控制条，外层 PassThrough 确保不挡住两侧区域
 			ui.Row(c).Absolute().Top(10).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(2).Padding(4, 7).Radius(999).
+				ui.Row(c).AlignItems(ui.Center).Gap(1).Padding(4, 6).Radius(999).
 					Background(colPanelBgDark).
 					Border(1, ui.RGBA(255, 245, 225, 0.24)).
 					Shadow(0, 8, 20, 0, ui.RGBA(0, 0, 0, 0.45)).
 					Children(func() {
-						ui.Box(c.Key("drag-handle")).Padding(3, 6).DragWindow().
+						ui.Box(c.Key("drag-handle")).Padding(3, 5).DragWindow().
 							Cursor(ui.CursorMove).
 							Tooltip("按住拖动挂件位置（自动记忆跨屏坐标与缩放）").
 							Children(func() {
@@ -456,15 +480,35 @@ func (w *widgetViewState) view(c *ui.Context) {
 
 						ui.Box(c).Width(1).Height(12).Background(ui.RGBA(255, 255, 255, 0.2))
 
-						if widgetToolBtn(c, "wt-theme", "换色", "循环切换配色氛围 (C)") {
+						if widgetToolBtn(c, "wt-theme", "换色", false, "循环切换配色氛围 (C)") {
 							w.scene.cycleTheme(true)
 						}
-						if widgetToolBtn(c, "wt-replay", "重播", "重播螺旋星尘汇聚动画与音效 (R)") {
+						if widgetToolBtn(c, "wt-replay", "重播", false, "重播螺旋星尘汇聚动画与音效 (R)") {
 							w.scene.replay(false)
 							w.showToast("重播螺旋星尘汇聚", false)
 						}
+						musicOn := w.ctrl.sound.MusicEnabled()
+						if widgetToolBtn(c, "wt-music", "♪", musicOn, "开关圣诞八音盒与光效联动 (M)") {
+							on := w.ctrl.sound.ToggleMusic()
+							if on {
+								w.showToast("圣诞八音盒：已开启 · 节拍联动", false)
+							} else {
+								w.showToast("圣诞八音盒：已关闭", false)
+							}
+						}
+						if widgetToolBtn(c, "wt-lightbg", "亮底", st.LightBgBoost, "开关浅色背景增强（在白色网页/文档上更清晰）") {
+							next := !st.LightBgBoost
+							w.scene.setLightBgBoost(next)
+							w.ctrl.SetLightBgBoostFromUI(next)
+							if next {
+								w.showToast("浅色背景增强：已开启（宝石高对比）", false)
+							} else {
+								w.showToast("浅色背景增强：已关闭", false)
+							}
+							w.triggerPulse(false)
+						}
 						scaleLabel := fmt.Sprintf("%d%%", int(math.Round(st.WidgetScale*100)))
-						if widgetToolBtn(c, "wt-scale", scaleLabel, "切换挂件尺寸比例（85% / 100% / 125%，并自动记忆）") {
+						if widgetToolBtn(c, "wt-scale", scaleLabel, false, "切换挂件尺寸比例（85% / 100% / 125%，并自动记忆）") {
 							nextIdx := 0
 							for i, preset := range widgetScalePresets {
 								if preset > st.WidgetScale+0.03 {
@@ -477,12 +521,12 @@ func (w *widgetViewState) view(c *ui.Context) {
 							w.triggerPulse(false)
 							go w.ctrl.SetWidgetScale(nextScale)
 						}
-						if widgetToolBtn(c, "wt-ghost", "穿透", "开启鼠标穿透并自动进入低功耗节能 (Alt+Shift+T)") {
+						if widgetToolBtn(c, "wt-ghost", "穿透", false, "开启鼠标穿透并自动进入低功耗节能 (Alt+Shift+T)") {
 							w.showToast("穿透已开启 · 节能中 (Alt+Shift+T 取消)", true)
 							w.triggerPulse(true)
 							go w.ctrl.SetClickThrough(true)
 						}
-						if widgetToolBtn(c, "wt-main", "主窗口", "展开完整主窗口 (Alt+Shift+P)") {
+						if widgetToolBtn(c, "wt-main", "主窗", false, "展开完整主窗口 (Alt+Shift+P)") {
 							go w.ctrl.ShowMain()
 						}
 					})
@@ -546,16 +590,23 @@ func hudButton(c *ui.Context, key, label string, active bool, tip string) bool {
 	return btn.Clicked()
 }
 
-func widgetToolBtn(c *ui.Context, key, label, tip string) bool {
+func widgetToolBtn(c *ui.Context, key, label string, active bool, tip string) bool {
 	btn := ui.ButtonBase(c.Key(key)).
-		Padding(4, 7).Radius(999).
+		Padding(3, 6).Radius(999).
 		Cursor(ui.CursorPointer).
 		Tooltip(tip)
+	if active {
+		btn.Background(ui.RGBA(253, 224, 148, 0.24)).Border(1, colGoldBorder)
+	}
 	if btn.Hovered() {
-		btn.Background(ui.RGBA(255, 255, 255, 0.18))
+		btn.Background(ui.RGBA(255, 255, 255, 0.20))
+	}
+	txtCol := colCreamText
+	if active {
+		txtCol = colGoldText
 	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(11).TextColor(colCreamText)
+		ui.Text(c, label).FontSize(10.5).TextColor(txtCol)
 	})
 	return btn.Clicked()
 }

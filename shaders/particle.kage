@@ -1,12 +1,12 @@
 package main
 
-// 单次 GPU Instanced Draw 绘制全部 6 种粒子/光晕形态：
+// 单次 GPU Instanced Draw 绘制全部 7 种粒子/光晕形态：
 // instanceData(0..2) = rgb
 // instanceData(3)    = alpha
-// instanceData(4)    = kind (0=glow, 1=flare, 2=bokeh, 3=snowflake, 4=softdisc, 5=ring)
+// instanceData(4)    = kind (0=glow, 1=flare, 2=bokeh, 3=snowflake, 4=softdisc, 5=ring, 6=anamorphic)
 // instanceData(5)    = rotation (radians)
 // instanceData(6)    = blendMode (0=真加法发光, 1=透明挂件高亮发光, 2=普通预乘遮罩)
-// instanceData(7)    = extra (reserved)
+// instanceData(7)    = extra (0.0..0.49=深底挂件发光, 0.5..1.0=浅色/白底宝石高对比模式)
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	sz := rectSize()
@@ -17,6 +17,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	kind := instanceData(4)
 	rot := instanceData(5)
 	mode := instanceData(6)
+	extra := instanceData(7)
 
 	if abs(rot) > 0.0001 {
 		cs := cos(rot)
@@ -27,6 +28,89 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	r := length(p)
 	if r >= 1.0 {
 		return vec4(0.0)
+	}
+
+	// 浅色/白底桌面挂件专属：高饱和宝石颜料 + 清晰轮廓 alpha，彻底避免白底上泛白发灰
+	lightMode := mode > 0.5 && mode < 1.5 && extra > 0.5
+	if lightMode {
+		deepRGB := clamp(rgb*0.72, vec3(0.0), vec3(1.0))
+		brightRGB := clamp(mix(rgb, vec3(1.0), 0.32), vec3(0.0), vec3(1.0))
+		var col vec3
+		var cov float
+
+		if kind < 0.5 {
+			// 0: glow — 立体发光宝石微珠（柔润边缘 + 浓郁色芯 + 晶莹微高光点）
+			bead := 1.0 - smoothstep(0.16, 0.78, r)
+			halo := exp(-r*r*4.2) * 0.48 * (1.0 - smoothstep(0.66, 1.0, r))
+			spec := exp(-r*r*30.0) * 0.62
+			cov = clamp((bead*0.86+halo)*alpha*1.12, 0.0, 0.94)
+			col = mix(deepRGB, rgb, clamp(bead*0.88+0.22, 0.0, 1.0))
+			col = mix(col, brightRGB, clamp(spec, 0.0, 0.68))
+		} else if kind < 1.5 {
+			// 1: flare — 清晰宝石十字星芒（锐利深色光刃 + 明亮星核）
+			core := exp(-r * r * 14.0)
+			halo := exp(-r*r*4.2) * 0.40 * (1.0 - smoothstep(0.65, 1.0, r))
+			ax := abs(p.x)
+			ay := abs(p.y)
+			rayH := exp(-ay*ay*360.0) * (1.0 - smoothstep(0.0, 0.96, ax))
+			rayV := exp(-ax*ax*360.0) * (1.0 - smoothstep(0.0, 0.96, ay))
+			rays := (rayH + rayV) * 0.95
+			shape := clamp(core+halo+rays, 0.0, 1.0)
+			cov = clamp(shape*alpha*1.18, 0.0, 0.98)
+			col = mix(deepRGB, rgb, clamp(rays*0.7+core*0.8, 0.0, 1.0))
+			col = mix(col, brightRGB, clamp(core*0.58, 0.0, 0.62))
+		} else if kind < 2.5 {
+			// 2: bokeh — 水彩通透光斑环
+			inner := (1.0 - smoothstep(0.0, 0.92, r)) * 0.24
+			rim := exp(-pow((r-0.74)/0.13, 2.0)) * 0.52
+			cov = clamp((inner+rim)*(1.0-smoothstep(0.86, 1.0, r))*alpha*1.10, 0.0, 0.78)
+			col = mix(deepRGB, rgb, 0.65)
+		} else if kind < 3.5 {
+			// 3: snowflake — 冰蓝/高对比六瓣结晶雪花（白底上清晰可见）
+			core := exp(-r*r*12.0) * 0.80
+			halo := exp(-r*r*4.2) * 0.24 * (1.0 - smoothstep(0.68, 1.0, r))
+			ang := atan2(p.y, p.x)
+			sec := 1.04719755
+			a := mod(ang+sec*0.5, sec) - sec*0.5
+			q := vec2(cos(a), abs(sin(a))) * r
+			stem := exp(-q.y*q.y*340.0) * (1.0 - smoothstep(0.56, 0.76, q.x))
+			bp := q - vec2(0.36, 0.0)
+			proj := clamp(dot(bp, vec2(0.7071, 0.7071)), 0.0, 0.24)
+			bDist := length(bp - vec2(0.7071, 0.7071)*proj)
+			branch := exp(-bDist*bDist*520.0)
+			crystal := clamp(stem*0.95+branch*0.85, 0.0, 1.0)
+			cov = clamp((core*0.72+halo+crystal*0.95)*alpha*1.15, 0.0, 0.95)
+			col = mix(deepRGB, rgb, clamp(crystal*0.85+core*0.5, 0.0, 1.0))
+			col = mix(col, brightRGB, clamp(core*0.35, 0.0, 0.38))
+		} else if kind < 4.5 {
+			// 4: softdisc — 柔和彩光氛围托底（克制不浑浊）
+			g := pow(max(0.0, 1.0-r), 2.2)
+			cov = clamp(g*alpha*0.92, 0.0, 0.72)
+			col = rgb
+		} else if kind < 5.5 {
+			// 5: ring — 底座鎏金/宝石全息环
+			band := exp(-pow((r-0.78)/0.072, 2.0))
+			soft := exp(-pow((r-0.78)/0.17, 2.0)) * 0.36
+			cov = clamp((band+soft)*(1.0-smoothstep(0.92, 1.0, r))*alpha*1.25, 0.0, 0.92)
+			col = mix(deepRGB, brightRGB, clamp(band*0.55, 0.0, 0.65))
+		} else {
+			// 6: anamorphic — 白底鎏金电影光刃（浓郁暖金/主题色光束 + 清晰星核，不发灰）
+			ax := abs(p.x)
+			ay := abs(p.y)
+			edgeX := 1.0 - smoothstep(0.76, 0.98, ax)
+			edgeY := 1.0 - smoothstep(0.70, 0.98, ay)
+			beamSharp := exp(-ay*ay*88.0) * exp(-ax*ax*2.9) * edgeX
+			beamSoft := exp(-ay*ay*18.0) * exp(-ax*ax*4.5) * edgeX * edgeY * 0.42
+			ghost := exp(-pow((ax-0.46)/0.09, 2.0)-ay*ay*24.0) * 0.24
+			core := exp(-r*r*18.0) * 0.95
+			shape := clamp(beamSharp+beamSoft+ghost+core, 0.0, 1.0)
+			cov = clamp(shape*alpha*1.15, 0.0, 0.96)
+			col = mix(deepRGB, rgb, clamp(beamSharp*0.85+beamSoft, 0.0, 1.0))
+			col = mix(col, brightRGB, clamp(core*0.65, 0.0, 0.68))
+		}
+
+		// 严格预乘输出 (rgb * cov, cov)，确保边缘全透明且绝无黑边
+		return vec4(col*cov, cov)
 	}
 
 	var outRGB vec3
@@ -80,12 +164,40 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		g := pow(max(0.0, 1.0-r), 2.15)
 		intensity = g * alpha
 		outRGB = rgb * intensity
-	} else {
+	} else if kind < 5.5 {
 		// 5: ring — 底座全息发光圆环
 		band := exp(-pow((r-0.78)/0.075, 2.0))
 		soft := exp(-pow((r-0.78)/0.18, 2.0)) * 0.32
 		intensity = (band + soft) * (1.0 - smoothstep(0.92, 1.0, r)) * alpha
 		outRGB = mix(rgb, vec3(1.0), clamp(band*0.65, 0.0, 1.0)) * intensity
+	} else {
+		// 6: anamorphic — 电影级变形镜头横向光晕 + 微妙光学色散（专用于树顶主星与高光宝石）
+		ax := abs(p.x)
+		ay := abs(p.y)
+		edgeX := 1.0 - smoothstep(0.78, 0.98, ax)
+		edgeY := 1.0 - smoothstep(0.72, 0.98, ay)
+		// 主横向丝滑光刃（中心极细锐利 + 外沿宽柔光学泛光）
+		beamSharp := exp(-ay*ay*115.0) * exp(-ax*ax*2.9) * edgeX
+		beamSoft := exp(-ay*ay*22.0) * exp(-ax*ax*4.6) * edgeX * edgeY * 0.42
+		// 微弱的光学 RGB 色散：外翼略偏冷青蓝、内芯炽白金，呈现电影变宽镜头质感
+		dispR := exp(-pow(ax*0.92, 2.0)*3.8) * exp(-ay*ay*90.0) * edgeX
+		dispG := beamSharp
+		dispB := exp(-pow(ax*0.76, 2.0)*2.2) * exp(-ay*ay*62.0) * edgeX
+		// 对称光学鬼影小光斑
+		ghost1 := exp(-pow((ax-0.46)/0.09, 2.0)-ay*ay*26.0) * 0.24
+		ghost2 := exp(-pow((ax-0.70)/0.07, 2.0)-ay*ay*36.0) * 0.16
+		core := exp(-r*r*22.0) * 0.85
+
+		prismCol := vec3(
+			rgb.r*0.86+0.14,
+			rgb.g*0.90+0.10,
+			clamp(rgb.b*0.80+0.36, 0.0, 1.0),
+		)
+		beamRGB := vec3(dispR*prismCol.r, dispG*prismCol.g, dispB*prismCol.b) * 0.92
+		softRGB := mix(rgb, vec3(0.62, 0.86, 1.0), 0.34) * (beamSoft + ghost1 + ghost2)
+		coreRGB := mix(rgb, vec3(1.0), 0.92) * core
+		outRGB = (beamRGB + softRGB + coreRGB) * alpha
+		intensity = clamp(beamSharp+beamSoft+core+ghost1+ghost2, 0.0, 1.35) * alpha
 	}
 
 	if mode < 0.5 {
@@ -93,9 +205,11 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		return vec4(outRGB, 0.0)
 	}
 	if mode < 1.5 {
-		// 透明桌面挂件（Windows DirectComposition 要求严格预乘 rgb <= a）：
-		// 保持发光粒子通透亮丽，同时保证透明边缘严格为 0，绝无黑边或脏底
-		clamped := clamp(outRGB, vec3(0.0), vec3(1.0))
+		// 深底透明桌面挂件（Windows DirectComposition 要求严格预乘 rgb <= a）
+		vivid := clamp(extra*2.0, 0.0, 1.0)
+		luma := dot(outRGB, vec3(0.299, 0.587, 0.114))
+		satRGB := mix(vec3(luma), outRGB, 1.0+vivid*0.25)
+		clamped := clamp(satRGB, vec3(0.0), vec3(1.0))
 		cov := clamp(max(max(clamped.r, clamped.g), clamped.b), 0.0, 1.0)
 		return vec4(clamped, cov)
 	}
