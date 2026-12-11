@@ -65,14 +65,15 @@ type AppController struct {
 	suppressMoveSave bool
 	quitting         bool
 
-	sound      *soundEngine
-	mainWin    *mygo.Window
-	widgetWin  *mygo.Window
-	mainView   *mainViewState
-	widgetView *widgetViewState
-	iconPNG    []byte
-	tray       *mygo.Tray
-	trayMenu   *mygo.Menu
+	sound        *soundEngine
+	topmostGuard *widgetTopmostGuard
+	mainWin      *mygo.Window
+	widgetWin    *mygo.Window
+	mainView     *mainViewState
+	widgetView   *widgetViewState
+	iconPNG      []byte
+	tray         *mygo.Tray
+	trayMenu     *mygo.Menu
 }
 
 func newAppController() *AppController {
@@ -88,7 +89,8 @@ func newAppController() *AppController {
 		prefs: widgetPrefs{
 			WidgetScale: 1.0,
 		},
-		sound: newSoundEngine(),
+		sound:        newSoundEngine(),
+		topmostGuard: newWidgetTopmostGuard(),
 	}
 }
 
@@ -412,19 +414,22 @@ func (c *AppController) createWidgetWindow(targetDisplay mygo.Display) (*mygo.Wi
 
 	wv := newWidgetViewState(c)
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:         "Christmas Tree Widget",
-		Width:         ww,
-		Height:        wh,
-		X:             wx,
-		Y:             wy,
-		Hidden:        true,
-		Frameless:     true,
-		Transparent:   true,
-		AlwaysOnTop:   alwaysOnTop,
-		SkipTaskbar:   true,
-		DisableResize: true,
-		DisableShadow: true,
-		Content:       ui.View(wv.view),
+		Title:             "Christmas Tree Widget",
+		Width:             ww,
+		Height:            wh,
+		X:                 wx,
+		Y:                 wy,
+		Hidden:            true,
+		Frameless:         true,
+		Transparent:       true,
+		AlwaysOnTop:       alwaysOnTop,
+		SkipTaskbar:       true,
+		DisableResize:     true,
+		DisableMinimize:   true,
+		DisableMaximize:   true,
+		DisableFullScreen: true,
+		DisableShadow:     true,
+		Content:           ui.View(wv.view),
 	})
 	wv.win = win
 
@@ -487,6 +492,7 @@ func (c *AppController) PinToDesktop() {
 	c.mainView = nil
 	widgetWin := c.widgetWin
 	clickThrough := c.state.ClickThrough
+	alwaysOnTop := c.state.AlwaysOnTop
 	scale := c.state.WidgetScale
 	c.mu.Unlock()
 
@@ -527,9 +533,20 @@ func (c *AppController) PinToDesktop() {
 		oldMain.Hide()
 		oldMain.Destroy()
 	}
+
+	// 旧全屏主窗口关闭后系统会激活下层窗口（可能是其他全屏应用），此时必须重申置顶并启动置顶守护
+	if alwaysOnTop {
+		widgetWin.SetAlwaysOnTop(true)
+		c.topmostGuard.Start(widgetWin)
+	} else {
+		c.topmostGuard.Stop()
+		widgetWin.SetAlwaysOnTop(false)
+	}
 }
 
 func (c *AppController) ShowMain() {
+	c.topmostGuard.Stop()
+
 	c.mu.Lock()
 	c.state.Mode = ModeMain
 	oldWidget := c.widgetWin
@@ -575,10 +592,14 @@ func (c *AppController) SetClickThrough(enabled bool) {
 	widgetWin := c.widgetWin
 	wv := c.widgetView
 	menu := c.trayMenu
+	alwaysOnTop := c.state.AlwaysOnTop
 	scale := c.state.WidgetScale
 	c.mu.Unlock()
 
 	c.updateWidgetInputRegion(widgetWin, enabled, scale)
+	if widgetWin != nil && alwaysOnTop {
+		c.topmostGuard.Reinforce(widgetWin)
+	}
 	if widgetWin != nil {
 		widgetWin.Update(func() {
 			if wv != nil {
@@ -611,7 +632,15 @@ func (c *AppController) SetWidgetAlwaysOnTop(enabled bool) {
 	c.mu.Unlock()
 
 	if widgetWin != nil {
-		widgetWin.SetAlwaysOnTop(enabled)
+		if enabled {
+			widgetWin.SetAlwaysOnTop(true)
+			c.topmostGuard.Start(widgetWin)
+		} else {
+			c.topmostGuard.Stop()
+			widgetWin.SetAlwaysOnTop(false)
+		}
+	} else if !enabled {
+		c.topmostGuard.Stop()
 	}
 	if menu != nil {
 		if item := menu.ItemByID("always-on-top"); item != nil {
@@ -629,6 +658,7 @@ func (c *AppController) SetWidgetScale(scale float64) {
 	c.state.WidgetScale = clamped
 	c.prefs.WidgetScale = clamped
 	clickThrough := c.state.ClickThrough
+	alwaysOnTop := c.state.AlwaysOnTop
 	menu := c.trayMenu
 	c.mu.Unlock()
 
@@ -641,6 +671,9 @@ func (c *AppController) SetWidgetScale(scale float64) {
 		nx, ny := clampToWorkArea(cx-newW/2, cy-newH/2, newW, newH, d.WorkArea)
 		c.moveWidgetProgrammatically(widgetWin, nx, ny, newW, newH, true)
 		c.updateWidgetInputRegion(widgetWin, clickThrough, clamped)
+		if alwaysOnTop {
+			c.topmostGuard.Reinforce(widgetWin)
+		}
 
 		relX, relY := relativeInWorkArea(nx, ny, newW, newH, d.WorkArea)
 		c.mu.Lock()
@@ -695,6 +728,7 @@ func (c *AppController) ResetWidgetPosition() {
 	widgetWin := c.widgetWin
 	mainWin := c.mainWin
 	clickThrough := c.state.ClickThrough
+	alwaysOnTop := c.state.AlwaysOnTop
 	menu := c.trayMenu
 	c.state.WidgetScale = 1.0
 	c.prefs.HasCustomPos = false
@@ -714,6 +748,9 @@ func (c *AppController) ResetWidgetPosition() {
 	if widgetWin != nil {
 		c.moveWidgetProgrammatically(widgetWin, x, y, w, h, true)
 		c.updateWidgetInputRegion(widgetWin, clickThrough, 1.0)
+		if alwaysOnTop {
+			c.topmostGuard.Reinforce(widgetWin)
+		}
 		widgetWin.Invalidate()
 	}
 
@@ -737,6 +774,7 @@ func (c *AppController) ResetWidgetPosition() {
 }
 
 func (c *AppController) Quit() {
+	c.topmostGuard.Stop()
 	c.sound.StopAll()
 	c.savePrefsNow()
 	c.mu.Lock()
@@ -781,6 +819,7 @@ func (c *AppController) handleDisplaysChanged() {
 	c.mu.Lock()
 	widgetWin := c.widgetWin
 	clickThrough := c.state.ClickThrough
+	alwaysOnTop := c.state.AlwaysOnTop
 	scale := c.state.WidgetScale
 	c.mu.Unlock()
 
@@ -790,6 +829,9 @@ func (c *AppController) handleDisplaysChanged() {
 	x, y, w, h, d := c.resolveWidgetPlacement(mygo.Screen.PrimaryDisplay())
 	c.moveWidgetProgrammatically(widgetWin, x, y, w, h, true)
 	c.updateWidgetInputRegion(widgetWin, clickThrough, scale)
+	if alwaysOnTop {
+		c.topmostGuard.Reinforce(widgetWin)
+	}
 
 	c.mu.Lock()
 	if d.ScaleFactor > 0 {
@@ -930,6 +972,7 @@ func main() {
 		go ctrl.ShowMain()
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		ctrl.topmostGuard.Stop()
 		ctrl.sound.StopAll()
 		ctrl.savePrefsNow()
 		ctrl.mu.Lock()
