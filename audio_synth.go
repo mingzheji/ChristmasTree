@@ -91,7 +91,21 @@ type musicBeatState struct {
 	ageSec    float64
 }
 
-// soundEngine 使用 mygo/audio 跨平台原生音频（Windows/macOS 通用），合成粒子汇聚音效与圣诞八音盒。
+// C 大调两八度五声音阶（无论手指怎么划动都清脆和谐、绝不跑调）
+var pentatonicWandFreqs = []float64{
+	523.25,  // C5
+	587.33,  // D5
+	659.25,  // E5
+	783.99,  // G5
+	880.00,  // A5
+	1046.50, // C6
+	1174.66, // D6
+	1318.51, // E6
+	1567.98, // G6
+	1760.00, // A6
+}
+
+// soundEngine 使用 mygo/audio 跨平台原生音频（Windows/macOS 通用），合成粒子汇聚音效、手势风铃与圣诞八音盒。
 type soundEngine struct {
 	mu            sync.Mutex
 	sfxOn         bool
@@ -99,6 +113,12 @@ type soundEngine struct {
 	trackIdx      int
 	assembleSnd   *audio.Sound
 	assemblePl    *audio.Player
+	scatterSnd    *audio.Sound
+	themeChimeSnd *audio.Sound
+	wishChordSnd  *audio.Sound
+	wandNotes     []*audio.Sound
+	lastWandAt    time.Time
+	lastWandIdx   int
 	noteCache     map[uint64]*audio.Sound
 	musicStopCh   chan struct{}
 	musicNoteIdx  int
@@ -110,12 +130,20 @@ type soundEngine struct {
 
 func newSoundEngine() *soundEngine {
 	audio.SetLatency(audio.LatencyInteractive)
-	se := &soundEngine{
-		sfxOn:     true,
-		noteCache: make(map[uint64]*audio.Sound, 40),
+	wand := make([]*audio.Sound, len(pentatonicWandFreqs))
+	for i, f := range pentatonicWandFreqs {
+		wand[i] = synthWandChimeNote(f)
 	}
-	// 预先合成粒子汇聚成圣诞树的三段式音效，首次播放零延迟
-	se.assembleSnd = synthAssembleSound()
+	se := &soundEngine{
+		sfxOn:         true,
+		noteCache:     make(map[uint64]*audio.Sound, 40),
+		assembleSnd:   synthAssembleSound(),
+		scatterSnd:    synthScatterSound(),
+		themeChimeSnd: synthThemeChimeSound(),
+		wishChordSnd:  synthWishChordSound(),
+		wandNotes:     wand,
+		lastWandIdx:   -1,
+	}
 	return se
 }
 
@@ -246,6 +274,85 @@ func (se *soundEngine) PlayAssemble(widgetMode bool) {
 	se.mu.Lock()
 	se.assemblePl = pl
 	se.mu.Unlock()
+}
+
+// PlayScatter 播放张掌散开为银河星云时的空灵气浪与星尘风铃音效。
+func (se *soundEngine) PlayScatter(widgetMode bool) {
+	se.mu.Lock()
+	if !se.sfxOn || se.scatterSnd == nil {
+		se.mu.Unlock()
+		return
+	}
+	snd := se.scatterSnd
+	se.mu.Unlock()
+
+	vol := 0.80
+	if widgetMode {
+		vol = 0.55
+	}
+	pl := snd.Play()
+	pl.SetVolume(vol)
+}
+
+// PlayThemeChime 播放切换梦境配色/波浪染色时的清脆玻璃风铃扫弦。
+func (se *soundEngine) PlayThemeChime() {
+	se.mu.Lock()
+	if !se.sfxOn || se.themeChimeSnd == nil {
+		se.mu.Unlock()
+		return
+	}
+	snd := se.themeChimeSnd
+	se.mu.Unlock()
+
+	pl := snd.Play()
+	pl.SetVolume(0.72)
+}
+
+// PlayWishChord 播放双手合十许愿星雨时的天籁璀璨和弦。
+func (se *soundEngine) PlayWishChord() {
+	se.mu.Lock()
+	if !se.sfxOn || se.wishChordSnd == nil {
+		se.mu.Unlock()
+		return
+	}
+	snd := se.wishChordSnd
+	se.mu.Unlock()
+
+	pl := snd.Play()
+	pl.SetVolume(0.84)
+}
+
+// PlayWandNote 隔空单指星尘竖琴：按高度 (0=底部低音 .. 1=顶部高音) 触发五声音阶水晶风铃。
+func (se *soundEngine) PlayWandNote(heightNorm float64) {
+	se.mu.Lock()
+	if !se.sfxOn || len(se.wandNotes) == 0 {
+		se.mu.Unlock()
+		return
+	}
+	u := clampFloat(heightNorm, 0, 0.999)
+	idx := int(u * float64(len(se.wandNotes)))
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(se.wandNotes) {
+		idx = len(se.wandNotes) - 1
+	}
+	now := time.Now()
+	minGap := 82 * time.Millisecond
+	if idx == se.lastWandIdx {
+		minGap = 210 * time.Millisecond
+	}
+	if now.Sub(se.lastWandAt) < minGap {
+		se.mu.Unlock()
+		return
+	}
+	se.lastWandAt = now
+	se.lastWandIdx = idx
+	snd := se.wandNotes[idx]
+	se.mu.Unlock()
+
+	pl := snd.Play()
+	pl.SetVolume(0.56)
 }
 
 func (se *soundEngine) ToggleMusic() bool {
@@ -473,6 +580,137 @@ func synthMusicBoxNote(freq, bassFreq float64) *audio.Sound {
 			envB := attB * math.Exp(-t*1.25) * 0.075
 			s += math.Sin(2.0*math.Pi*bassFreq*t) * envB
 		}
+		buf[i] = float32(s)
+	}
+	return audio.NewSound(audioSampleRate, 1, buf)
+}
+
+// synthScatterSound 合成张开手掌星云爆散音效：轻盈下行带通星尘气浪 + 梦境五声散射风铃。
+func synthScatterSound() *audio.Sound {
+	const totalDur = 2.25
+	n := int(audioSampleRate * totalDur)
+	buf := make([]float32, n)
+	dt := 1.0 / audioSampleRate
+
+	// 1) 柔和气浪（从高频 2200Hz 丝滑落向 320Hz，像星尘在宇宙中铺开）
+	var b0, b1, b2 float64
+	var bpLow, bpBand float64
+	whooshEnd := int(1.45 * audioSampleRate)
+	for i := 0; i < whooshEnd && i < n; i++ {
+		t := float64(i) * dt
+		white := rand.Float64()*2.0 - 1.0
+		b0 = 0.996*b0 + white*0.032
+		b1 = 0.982*b1 + white*0.036
+		b2 = 0.945*b2 + white*0.052
+		pink := (b0 + b1 + b2 + white*0.05) * 0.55
+
+		u := clampFloat(t/1.35, 0, 1)
+		fc := 2150.0 * math.Pow(320.0/2150.0, math.Pow(u, 0.72))
+		f := 2.0 * math.Sin(math.Pi*fc*dt)
+		q := 0.28
+		bpHigh := pink - bpLow - q*bpBand
+		bpBand += f * bpHigh
+		bpLow += f * bpBand
+
+		att := min(1.0, t/0.06)
+		env := att * math.Exp(-t*2.4) * 0.22
+		buf[i] += float32(bpBand * env)
+	}
+
+	// 2) 空灵散射星铃琶音（高位向低位优雅撒落）
+	shimmer := []float64{1567.98, 1318.51, 1046.50, 880.00, 783.99, 659.25}
+	for idx, freq := range shimmer {
+		start := int((0.03 + float64(idx)*0.055) * audioSampleRate)
+		amp := 0.088 / (1.0 + float64(idx)*0.12)
+		dur := int(1.35 * audioSampleRate)
+		for k := 0; k < dur && start+k < n; k++ {
+			lt := float64(k) * dt
+			att := min(1.0, lt/0.012)
+			env := att * math.Exp(-lt*3.1) * amp
+			w := math.Sin(2.0*math.Pi*freq*lt) + 0.26*math.Sin(4.0*math.Pi*freq*lt)*math.Exp(-lt*5.5)
+			buf[start+k] += float32(w * env)
+		}
+	}
+
+	// 3) 温润星云低音扩散共鸣 (G3 + C4)
+	for i := 0; i < n; i++ {
+		t := float64(i) * dt
+		att := min(1.0, t/0.09)
+		env := att * math.Exp(-t*1.85) * 0.08
+		buf[i] += float32((math.Sin(2.0*math.Pi*196.0*t)*0.55 + math.Sin(2.0*math.Pi*261.63*t)*0.45) * env)
+	}
+
+	for i, v := range buf {
+		buf[i] = float32(math.Tanh(float64(v)))
+	}
+	return audio.NewSound(audioSampleRate, 1, buf)
+}
+
+// synthThemeChimeSound 合成切换主题/彩色光浪扫过时的清脆星光和弦。
+func synthThemeChimeSound() *audio.Sound {
+	const totalDur = 1.45
+	n := int(audioSampleRate * totalDur)
+	buf := make([]float32, n)
+	dt := 1.0 / audioSampleRate
+
+	notes := []float64{587.33, 880.00, 1174.66, 1567.98}
+	for idx, freq := range notes {
+		start := int(float64(idx) * 0.042 * audioSampleRate)
+		amp := 0.095 / (1.0 + float64(idx)*0.15)
+		dur := int(1.10 * audioSampleRate)
+		for k := 0; k < dur && start+k < n; k++ {
+			lt := float64(k) * dt
+			att := min(1.0, lt/0.010)
+			env := att * math.Exp(-lt*4.0) * amp
+			w := math.Sin(2.0*math.Pi*freq*lt) + 0.30*math.Sin(6.0*math.Pi*freq*lt)*math.Exp(-lt*7.5)
+			buf[start+k] += float32(w * env)
+		}
+	}
+	for i, v := range buf {
+		buf[i] = float32(math.Tanh(float64(v)))
+	}
+	return audio.NewSound(audioSampleRate, 1, buf)
+}
+
+// synthWishChordSound 合成双手合十许愿星雨时的灿烂 Lydian 风铃大三和弦。
+func synthWishChordSound() *audio.Sound {
+	const totalDur = 2.65
+	n := int(audioSampleRate * totalDur)
+	buf := make([]float32, n)
+	dt := 1.0 / audioSampleRate
+
+	notes := []float64{523.25, 659.25, 783.99, 987.77, 1174.66, 1479.98, 2093.00}
+	for idx, freq := range notes {
+		start := int(float64(idx) * 0.036 * audioSampleRate)
+		amp := 0.086 / (1.0 + float64(idx)*0.13)
+		dur := int(2.15 * audioSampleRate)
+		for k := 0; k < dur && start+k < n; k++ {
+			lt := float64(k) * dt
+			att := min(1.0, lt/0.016)
+			env := att * math.Exp(-lt*1.85) * amp
+			shimmer := 0.22 * math.Sin(2.0*math.Pi*freq*2.0*lt) * math.Exp(-lt*4.2)
+			buf[start+k] += float32((math.Sin(2.0*math.Pi*freq*lt) + shimmer) * env)
+		}
+	}
+	for i, v := range buf {
+		buf[i] = float32(math.Tanh(float64(v)))
+	}
+	return audio.NewSound(audioSampleRate, 1, buf)
+}
+
+// synthWandChimeNote 合成单个隔空星尘竖琴水晶风铃音符。
+func synthWandChimeNote(freq float64) *audio.Sound {
+	const dur = 0.95
+	n := int(audioSampleRate * dur)
+	buf := make([]float32, n)
+	dt := 1.0 / audioSampleRate
+
+	for i := 0; i < n; i++ {
+		t := float64(i) * dt
+		att := min(1.0, t/0.008)
+		env1 := att * math.Exp(-t*5.4) * 0.14
+		env2 := att * math.Exp(-t*11.0) * 0.045
+		s := math.Sin(2.0*math.Pi*freq*t)*env1 + math.Sin(2.0*math.Pi*freq*2.756*t)*env2
 		buf[i] = float32(s)
 	}
 	return audio.NewSound(audioSampleRate, 1, buf)

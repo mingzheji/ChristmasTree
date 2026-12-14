@@ -1,16 +1,18 @@
 package main
 
 var (
-	Time     float
-	Eco      float
-	Beat     float
-	BgTop    vec3
-	BgMid    vec3
-	BgBot    vec3
-	Aurora1  vec4
-	Aurora2  vec4
-	Aurora3  vec4
-	MoonCol  vec3
+	Time       float
+	Eco        float
+	Beat       float
+	HandEnergy float
+	HandPos    vec2
+	BgTop      vec3
+	BgMid      vec3
+	BgBot      vec3
+	Aurora1    vec4
+	Aurora2    vec4
+	Aurora3    vec4
+	MoonCol    vec3
 )
 
 func curtainBand(uv vec2, baseY, amp1, freq1, spd1, amp2, freq2, spd2, rayFreq, raySpd, heightScale float) float {
@@ -41,26 +43,49 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		col = mix(BgMid, BgBot, (uv.y-0.56)/0.44)
 	}
 
-	// 2. 三层流动丝带帘幕北极光（随八音盒节拍柔和呼吸）
-	fade := (1.0 - Eco*0.24) * (1.0 + Beat*0.26)
+	// 2. 三层流动丝带帘幕北极光（随八音盒节拍与隔空手掌位置柔和呼吸偏摆）
+	handShiftX := (HandPos.x - 0.5) * 0.18 * HandEnergy
+	handShiftY := (HandPos.y - 0.5) * 0.045 * HandEnergy
+	uvA1 := vec2(uv.x-handShiftX*0.85, uv.y-handShiftY*0.7)
+	uvA2 := vec2(uv.x+handShiftX*0.55, uv.y-handShiftY*0.45)
+
+	fade := (1.0 - Eco*0.24) * (1.0 + Beat*0.26 + HandEnergy*0.22)
 	aspect := sz.x / max(sz.y, 1.0)
 
-	b1 := curtainBand(uv, 0.34, 0.042, 4.4, 0.24, 0.022, 9.2, 0.36, 24.0, 0.52, 5.4)
-	b2 := curtainBand(uv, 0.26, 0.036, 5.6, -0.19, 0.018, 11.5, 0.29, 31.0, -0.44, 6.2)
-	b3 := curtainBand(uv, 0.42, 0.032, 3.6, 0.15, 0.016, 7.8, -0.22, 19.0, 0.34, 6.8) * step(Eco, 0.75)
+	b1 := curtainBand(uvA1, 0.34, 0.042, 4.4, 0.24, 0.022, 9.2, 0.36, 24.0, 0.52, 5.4)
+	b2 := curtainBand(uvA2, 0.26, 0.036, 5.6, -0.19, 0.018, 11.5, 0.29, 31.0, -0.44, 6.2)
+	b3 := curtainBand(uvA1, 0.42, 0.032, 3.6, 0.15, 0.016, 7.8, -0.22, 19.0, 0.34, 6.8) * step(Eco, 0.75)
 
 	// 极光大范围散射环境辉晕，保证光幕与夜空融合自然
-	c1 := vec2(0.48+sin(Time*0.20)*0.16, 0.24+cos(Time*0.15)*0.04)
+	c1 := vec2(0.48+sin(Time*0.20)*0.16+handShiftX*0.8, 0.24+cos(Time*0.15)*0.04)
 	d1 := (uv - c1) * vec2(1.0, 1.45/max(aspect, 0.6))
 	ambient1 := exp(-dot(d1, d1)*5.5) * 0.46
 
-	c2 := vec2(0.56+cos(Time*0.16)*0.19, 0.32+sin(Time*0.22)*0.035)
+	c2 := vec2(0.56+cos(Time*0.16)*0.19-handShiftX*0.5, 0.32+sin(Time*0.22)*0.035)
 	d2 := (uv - c2) * vec2(1.0, 1.45/max(aspect, 0.6))
 	ambient2 := exp(-dot(d2, d2)*7.0) * 0.38
 
 	col += Aurora1.rgb * (b1*1.45 + ambient1) * Aurora1.a * fade
 	col += Aurora2.rgb * (b2*1.38 + ambient2) * Aurora2.a * fade
 	col += Aurora3.rgb * (b3 * 1.25) * Aurora3.a * fade
+
+	// 2.5 极微弱星光体积光束（God Rays，随节拍与隔空手势柔和浮现）
+	rayOrigin := vec2(0.5+handShiftX*0.35, 0.12)
+	rp := (uv - rayOrigin) * vec2(aspect, 1.0)
+	rDist := length(rp)
+	rAng := atan2(rp.y, rp.x)
+	shafts := pow(max(0.0, sin(rAng*7.0+Time*0.22)*0.5+0.5), 3.0) * 0.6 +
+		pow(max(0.0, cos(rAng*11.0-Time*0.17)*0.5+0.5), 4.0) * 0.4
+	rayMask := exp(-rDist*2.1) * smoothstep(-0.08, 0.25, uv.y-0.08) * (1.0 - smoothstep(0.68, 0.94, uv.y))
+	rayStrength := (0.032 + Beat*0.042 + HandEnergy*0.048) * (1.0 - Eco*0.5)
+	col += mix(Aurora2.rgb, MoonCol, 0.55) * shafts * rayMask * rayStrength
+
+	// 隔空手掌所在位置的极光微光呼应（不喧宾夺主）
+	if HandEnergy > 0.01 {
+		hp := (uv - HandPos) * vec2(aspect, 1.0)
+		hAura := exp(-dot(hp, hp)*16.0) * HandEnergy * 0.11
+		col += mix(Aurora1.rgb, MoonCol, 0.4) * hAura
+	}
 
 	// 3. 右上角新月与双重柔和月晕（含极微弱暗面地球反照）
 	moonPos := vec2(sz.x*0.82, sz.y*0.16)
@@ -95,6 +120,11 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	nearMask := smoothstep(nearRidge-0.003, nearRidge+0.004, uv.y) * (1.0 - smoothstep(0.92, 0.99, uv.y))
 	nearCol := BgBot * 0.56
 	col = mix(col, nearCol, nearMask*0.58)
+
+	// 5. 柔和电影暗角（Vignette），聚焦中央 3D 圣诞树与星尘光晕
+	vp := uv - vec2(0.5, 0.5)
+	vignette := 1.0 - smoothstep(0.38, 0.92, dot(vp, vp)*1.85)*0.34
+	col *= vignette
 
 	return vec4(col, 1.0)
 }

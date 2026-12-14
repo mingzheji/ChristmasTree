@@ -464,6 +464,11 @@ type treeParticle struct {
 
 	psx, psy, pscale, pdepth, pcamZ float64
 	rsx, rsy, rscale                float64
+
+	// 隔空手势 3D 物理力场弹簧偏移与波浪换色闪光
+	fx, fy, fz    float64
+	fvx, fvy, fvz float64
+	waveFlash     float64
 }
 
 type haloParticle struct {
@@ -541,16 +546,18 @@ type gesturePt struct {
 }
 
 type treeScene struct {
-	isWidget bool
-	audio    *soundEngine
+	isWidget   bool
+	audio      *soundEngine
+	camGesture *cameraGestureController
 
-	width, height float64
-	themeIdx      int
-	curVis        themeVisuals
-	fromVis       themeVisuals
-	toVis         themeVisuals
-	themeBlend    float64
-	rotSpeed      float64
+	width, height    float64
+	themeIdx         int
+	curVis           themeVisuals
+	fromVis          themeVisuals
+	toVis            themeVisuals
+	themeBlend       float64
+	themeWaveOriginY float64
+	rotSpeed         float64
 	snowCount     float64
 	paused        bool
 	scattered     bool
@@ -614,6 +621,8 @@ type treeScene struct {
 	baseRunes      []baseRune
 	giftAnchors    []giftAnchor
 	lakeMist       []lakeMist
+	shockWaves     []shockWave
+	hand           handInteractState
 
 	// 零 GC 预分配排序缓冲与 GPU Instanced 顶点数据
 	renderIdx  []int
@@ -622,17 +631,19 @@ type treeScene struct {
 	instData   []float32
 
 	// 预查找 Sky Shader Uniforms（零 map 分配）
-	skyVals  *shader.Values
-	uTime    shader.Uniform
-	uEco     shader.Uniform
-	uBeat    shader.Uniform
-	uBgTop   shader.Uniform
-	uBgMid   shader.Uniform
-	uBgBot   shader.Uniform
-	uAurora1 shader.Uniform
-	uAurora2 shader.Uniform
-	uAurora3 shader.Uniform
-	uMoonCol shader.Uniform
+	skyVals     *shader.Values
+	uTime       shader.Uniform
+	uEco        shader.Uniform
+	uBeat       shader.Uniform
+	uHandEnergy shader.Uniform
+	uHandPos    shader.Uniform
+	uBgTop      shader.Uniform
+	uBgMid      shader.Uniform
+	uBgBot      shader.Uniform
+	uAurora1    shader.Uniform
+	uAurora2    shader.Uniform
+	uAurora3    shader.Uniform
+	uMoonCol    shader.Uniform
 
 	onToast       func(string, bool)
 	onZoomChange  func(float64)
@@ -663,37 +674,41 @@ func newTreeScene(isWidget bool, initialTheme int, initialZoom float64, lightBgB
 		height:         780,
 		themeIdx:       initialTheme,
 		curVis:         initVis,
-		fromVis:        initVis,
-		toVis:          initVis,
-		themeBlend:     1.0,
-		rotSpeed:       1.0,
-		snowCount:      snow,
-		lightBgBoost:   lightBgBoost,
-		tiltX:          defaultTiltX,
-		targetTiltX:    defaultTiltX,
-		zoom:           z,
-		targetZoom:     z,
-		zoomMin:        zMin,
-		zoomMax:        zMax,
-		defaultZoom:    defZ,
-		budgetScale:    1.0,
-		activeBudget:   1.0,
-		lastInteractAt: now,
-		lastFpsAt:      now,
-		fpsLabel:       "60 FPS",
-		instRects:      make([]ui.Rect, 0, 4200),
-		instData:       make([]float32, 0, 4200*instanceStride),
-		skyVals:        skyShader.NewValues(),
-		uTime:          skyShader.Uniform("Time"),
-		uEco:           skyShader.Uniform("Eco"),
-		uBeat:          skyShader.Uniform("Beat"),
-		uBgTop:         skyShader.Uniform("BgTop"),
-		uBgMid:         skyShader.Uniform("BgMid"),
-		uBgBot:         skyShader.Uniform("BgBot"),
-		uAurora1:       skyShader.Uniform("Aurora1"),
-		uAurora2:       skyShader.Uniform("Aurora2"),
-		uAurora3:       skyShader.Uniform("Aurora3"),
-		uMoonCol:       skyShader.Uniform("MoonCol"),
+		fromVis:          initVis,
+		toVis:            initVis,
+		themeBlend:       1.0,
+		themeWaveOriginY: 0.92,
+		rotSpeed:         1.0,
+		snowCount:        snow,
+		lightBgBoost:     lightBgBoost,
+		tiltX:            defaultTiltX,
+		targetTiltX:      defaultTiltX,
+		zoom:             z,
+		targetZoom:       z,
+		zoomMin:          zMin,
+		zoomMax:          zMax,
+		defaultZoom:      defZ,
+		budgetScale:      1.0,
+		activeBudget:     1.0,
+		lastInteractAt:   now,
+		lastFpsAt:        now,
+		fpsLabel:         "60 FPS",
+		hand:             handInteractState{x: 0.5, y: 0.5, ix: 0.5, iy: 0.5, openness: 0.5},
+		instRects:        make([]ui.Rect, 0, 4600),
+		instData:         make([]float32, 0, 4600*instanceStride),
+		skyVals:          skyShader.NewValues(),
+		uTime:            skyShader.Uniform("Time"),
+		uEco:             skyShader.Uniform("Eco"),
+		uBeat:            skyShader.Uniform("Beat"),
+		uHandEnergy:      skyShader.Uniform("HandEnergy"),
+		uHandPos:         skyShader.Uniform("HandPos"),
+		uBgTop:           skyShader.Uniform("BgTop"),
+		uBgMid:           skyShader.Uniform("BgMid"),
+		uBgBot:           skyShader.Uniform("BgBot"),
+		uAurora1:         skyShader.Uniform("Aurora1"),
+		uAurora2:         skyShader.Uniform("Aurora2"),
+		uAurora3:         skyShader.Uniform("Aurora3"),
+		uMoonCol:         skyShader.Uniform("MoonCol"),
 	}
 	if isWidget {
 		s.width, s.height = float64(widgetBaseWidth), float64(widgetBaseHeight)
@@ -1332,13 +1347,30 @@ func (s *treeScene) advanceThemeTransition(dt float64) {
 	s.themeBlend = min(1.0, s.themeBlend+dt/themeTransitionDur)
 	b := s.themeBlend
 	u := float32(b * b * (3.0 - 2.0*b))
-	if s.themeBlend >= 1.0 {
+	done := s.themeBlend >= 1.0
+	if done {
 		u = 1.0
 	}
 	s.curVis = lerpThemeVisuals(s.fromVis, s.toVis, u)
+	originY := s.themeWaveOriginY
 	for i := range s.treeParticles {
 		p := &s.treeParticles[i]
-		p.color = lerpRGB(p.fromColor, p.targetColor, u)
+		if done {
+			p.color = p.targetColor
+			p.waveFlash = 0
+			continue
+		}
+		// 波浪染色：从 originY 向全树荡漾推进，波峰粒子短暂闪耀星芒
+		dist := math.Abs(p.hNorm - originY)
+		start := dist * 0.55
+		localB := clampFloat((b-start)/0.45, 0, 1)
+		localU := float32(localB * localB * (3.0 - 2.0*localB))
+		p.color = lerpRGB(p.fromColor, p.targetColor, localU)
+		if localB > 0.02 && localB < 0.98 {
+			p.waveFlash = math.Sin(localB * math.Pi)
+		} else {
+			p.waveFlash = 0
+		}
 	}
 	for i := range s.giftAnchors {
 		g := &s.giftAnchors[i]
@@ -1418,6 +1450,8 @@ func (s *treeScene) prepareSpiralGather(fromCurrent, withSound bool) {
 		if !fromCurrent {
 			sEntry := max(0.0, p.targetS-p.climbSpan)
 			p.x, p.y, p.z = getStairPos(sEntry, p.stairOffA, p.stairOffR, p.stairOffY)
+			p.fx, p.fy, p.fz = 0, 0, 0
+			p.fvx, p.fvy, p.fvz = 0, 0, 0
 			p.visAlpha = 0
 			sa := randRange(0, math.Pi*2)
 			sr := randRange(320, 820)
@@ -1425,7 +1459,9 @@ func (s *treeScene) prepareSpiralGather(fromCurrent, withSound bool) {
 			p.sz = math.Sin(sa) * sr
 			p.sy = randRange(-420, 420)
 		} else {
-			p.gStartX, p.gStartY, p.gStartZ = p.x, p.y, p.z
+			p.gStartX, p.gStartY, p.gStartZ = p.x+p.fx, p.y+p.fy, p.z+p.fz
+			p.fx, p.fy, p.fz = 0, 0, 0
+			p.fvx, p.fvy, p.fvz = 0, 0, 0
 			p.visAlpha = 1
 		}
 	}
@@ -1635,6 +1671,10 @@ func (s *treeScene) finishGesture() {
 	case "up":
 		s.markInteraction()
 		s.scattered = true
+		s.spawnShockWave(s.width*0.5, s.height*0.48, 30, max(s.width, s.height)*0.5, 650, 0.80, 0.85, s.curVis.star[1])
+		if s.audio != nil {
+			s.audio.PlayScatter(s.isWidget)
+		}
 		if s.onToast != nil {
 			s.onToast("✦ 手势上划：化作银河星云", false)
 		}
@@ -1950,6 +1990,10 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	eco := s.ecoLevel
 	w, h := float64(r.W), float64(r.H)
 	ox, oy := float64(r.X), float64(r.Y)
+
+	// 摄像头隔空手势状态消费（旋转、缩放、开合爆散/聚合、风场、五声竖琴）
+	s.updateCameraGesture(dt, ox, oy, w, h)
+
 	cx := ox + w*0.5
 	cy := oy + h*0.49
 	fov := min(w, h) * 1.04
@@ -1973,6 +2017,8 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				Float(s.uTime, float32(s.time)).
 				Float(s.uEco, float32(eco)).
 				Float(s.uBeat, float32(s.musicGlow)).
+				Float(s.uHandEnergy, float32(s.hand.energy)).
+				Vec2(s.uHandPos, float32(s.hand.x), float32(s.hand.y)).
 				Vec3(s.uBgTop, vis.bgTop.r, vis.bgTop.g, vis.bgTop.b).
 				Vec3(s.uBgMid, vis.bgMid.r, vis.bgMid.g, vis.bgMid.b).
 				Vec3(s.uBgBot, vis.bgBot.r, vis.bgBot.g, vis.bgBot.b).
@@ -2262,6 +2308,11 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	// 更新与投影主树粒子
 	s.renderIdx = s.renderIdx[:0]
 	s.reflectIdx = s.reflectIdx[:0]
+	// 手掌连续张开度呼吸膨胀（张掌尚未触发爆散前即呈现蓄力微扩质感）
+	openExpand := 0.0
+	if !s.scattered && s.hand.active && s.hand.energy > 0.05 {
+		openExpand = clampFloat((s.hand.openness-0.40)/0.50, 0, 1) * s.hand.energy
+	}
 	for idx := range s.treeParticles {
 		p := &s.treeParticles[idx]
 		if eco > 0.65 && p.nonCore && idx%2 == 1 {
@@ -2358,15 +2409,23 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		if s.scattered {
 			drift = 15.0
 		}
-		px := p.x + math.Sin(s.time*freqX+p.phase)*drift
-		py := p.y + math.Cos(s.time*freqY+p.phase)*drift*0.6
-		pz := p.z
+		// 施加连续手掌张开度微膨胀 + 3D 弹簧物理力场偏移
+		radMul := 1.0
+		if openExpand > 0.01 && p.kind != kindGift && p.kind != kindGiftRibbon {
+			radMul = 1.0 + openExpand*0.18
+		}
+		px := p.x*radMul + p.fx + math.Sin(s.time*freqX+p.phase)*drift
+		py := p.y + p.fy + math.Cos(s.time*freqY+p.phase)*drift*0.6
+		pz := p.z*radMul + p.fz
 
 		sx, sy, sc, dp, cz, ok := s.project(px, py, pz, cosY, sinY, cosX, sinX, cx, cy, fov)
 		if !ok {
 			continue
 		}
 		p.psx, p.psy, p.pscale, p.pdepth, p.pcamZ = sx, sy, sc, dp, cz
+		if !s.paused && (s.hand.active || p.fx != 0 || p.fy != 0 || p.fz != 0 || p.fvx != 0 || p.fvy != 0 || p.fvz != 0) {
+			s.applyHandForceToParticle(p, dt, ox, oy, w, h, cosY, sinY)
+		}
 		s.renderIdx = append(s.renderIdx, idx)
 
 		if !s.scattered && eco < 0.5 && p.reflect && p.flightSpeed < 0.35 {
@@ -2497,12 +2556,13 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			tipSize = 0.64 + 0.36*min(1.0, p.hNorm/0.30)
 		}
 
-		specFlare := ribbonHeadFlare || (isFront && twinkle > 0.93 && p.kind == kindOrnament)
+		specFlare := ribbonHeadFlare || (isFront && twinkle > 0.93 && p.kind == kindOrnament) || (p.waveFlash > 0.72 && !isFar)
 		specMul := 1.0
 		if specFlare {
 			specMul = 1.24
 		}
-		sz := max(1.5, p.size*p.pscale*depthSize*ribbonBoost*auroraBoost*dofExpand*tipSize*specMul)
+		waveMul := 1.0 + p.waveFlash*0.30 + openExpand*0.09
+		sz := max(1.5, p.size*p.pscale*depthSize*ribbonBoost*auroraBoost*dofExpand*tipSize*specMul*waveMul)
 		if s.useLightPalette() {
 			sz *= 1.16
 		}
@@ -2650,8 +2710,9 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	}
 	for i := 0; i < len(s.snowParticles); i += snowStep {
 		sn := &s.snowParticles[i]
-		sn.y += sn.vy * frameScale
-		sn.x += (sn.vx + math.Sin(s.time*sn.sway+sn.phase)*0.45) * frameScale
+		windMul := 0.55 + sn.r*0.18
+		sn.y += (sn.vy + s.hand.windY*windMul*0.45) * frameScale
+		sn.x += (sn.vx + s.hand.windX*windMul + math.Sin(s.time*sn.sway+sn.phase)*0.45) * frameScale
 		if sn.y > h+20 {
 			sn.y = -20
 			sn.x = randRange(0, w)
@@ -2736,6 +2797,9 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 		s.pushQuad(float32(ox+b.x), float32(oy+b.y), float32(b.size), float32(b.size), b.color, float32(b.alpha), b.sprite, 0, glowMode)
 	}
+
+	// 冲击波光环、星云星座连线、掌心魔法光标与右下角全息星尘手 HUD
+	s.pushHandVisuals(dt, ox, oy, w, h, glowMode)
 
 	// 单次 GPU Instanced Draw 渲染全部粒子与光晕！（无 GPU 时走轻量化圆点回退）
 	if len(s.instRects) > 0 {

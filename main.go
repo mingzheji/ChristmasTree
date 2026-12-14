@@ -75,6 +75,7 @@ type AppController struct {
 	quitting         bool
 
 	sound        *soundEngine
+	camGesture   *cameraGestureController
 	topmostGuard *widgetTopmostGuard
 	mainWin      *mygo.Window
 	widgetWin    *mygo.Window
@@ -99,6 +100,7 @@ func newAppController() *AppController {
 			WidgetScale: 1.0,
 		},
 		sound:        newSoundEngine(),
+		camGesture:   newCameraGestureController(),
 		topmostGuard: newWidgetTopmostGuard(),
 	}
 }
@@ -399,6 +401,27 @@ func (c *AppController) createMainWindow() (*mygo.Window, *mainViewState) {
 		Content:         ui.View(mv.view),
 	})
 	mv.win = win
+	c.camGesture.SetCallbacks(
+		func() {
+			c.mu.Lock()
+			mw := c.mainWin
+			c.mu.Unlock()
+			if mw != nil {
+				mw.Invalidate()
+			}
+		},
+		func(text string, cyan bool) {
+			c.mu.Lock()
+			mw := c.mainWin
+			mView := c.mainView
+			c.mu.Unlock()
+			if mw != nil && mView != nil {
+				mw.Update(func() {
+					mView.showToast(text, cyan)
+				})
+			}
+		},
+	)
 	if len(icon) > 0 {
 		_ = win.SetIcon(icon)
 	}
@@ -509,6 +532,7 @@ func (c *AppController) IsMainFullscreen() bool {
 }
 
 func (c *AppController) PinToDesktop() {
+	c.camGesture.Stop()
 	c.mu.Lock()
 	c.state.Mode = ModeWidget
 	oldMain := c.mainWin
@@ -900,6 +924,7 @@ func (c *AppController) ResetWidgetPosition() {
 }
 
 func (c *AppController) Quit() {
+	c.camGesture.Stop()
 	c.topmostGuard.Stop()
 	c.sound.StopAll()
 	c.savePrefsNow()
@@ -1117,6 +1142,7 @@ func main() {
 		go ctrl.ShowMain()
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		ctrl.camGesture.Stop()
 		ctrl.topmostGuard.Stop()
 		ctrl.sound.StopAll()
 		ctrl.savePrefsNow()

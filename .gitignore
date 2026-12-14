@@ -1,6 +1,8 @@
 # Caches & local tooling
 .cache/
 .mygo/
+.venv-gesture/
+scripts/models/*.task
 
 # Build outputs
 build/

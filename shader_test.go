@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
@@ -20,6 +21,18 @@ func TestShadersAndAudioCompile(t *testing.T) {
 	}
 	if snd := synthMusicBoxNote(392.0, 196.0); snd == nil {
 		t.Fatal("synthMusicBoxNote returned nil")
+	}
+	if snd := synthScatterSound(); snd == nil {
+		t.Fatal("synthScatterSound returned nil")
+	}
+	if snd := synthThemeChimeSound(); snd == nil {
+		t.Fatal("synthThemeChimeSound returned nil")
+	}
+	if snd := synthWishChordSound(); snd == nil {
+		t.Fatal("synthWishChordSound returned nil")
+	}
+	if snd := synthWandChimeNote(880.0); snd == nil {
+		t.Fatal("synthWandChimeNote returned nil")
 	}
 }
 
@@ -201,5 +214,104 @@ func TestMainWindowGestures(t *testing.T) {
 	}
 	if scene.rotY <= rotBefore {
 		t.Fatalf("expected rotY to increase on horizontal scroll, before=%v after=%v", rotBefore, scene.rotY)
+	}
+}
+
+func TestCameraGestureStage2Effects(t *testing.T) {
+	ctrl := newAppController()
+	defer ctrl.sound.StopAll()
+	scene := newTreeScene(false, 0, 0, false, ctrl.sound)
+	scene.camGesture = ctrl.camGesture
+
+	makeLM := func(cx, cy float64) [][2]float64 {
+		lm := make([][2]float64, 21)
+		for i := range lm {
+			lm[i] = [2]float64{cx + float64(i%5-2)*0.02, cy + float64(i/5-2)*0.02}
+		}
+		return lm
+	}
+
+	setFrame := func(fr handFrame) {
+		fr.OK = true
+		fr.At = time.Now()
+		ctrl.camGesture.mu.Lock()
+		ctrl.camGesture.enabled = true
+		ctrl.camGesture.ready = true
+		ctrl.camGesture.lastFrame = fr
+		ctrl.camGesture.mu.Unlock()
+	}
+
+	// 1. 张开手掌保持 >220ms -> 爆散为银河星云 + 冲击波
+	setFrame(handFrame{
+		Hand: true, Hands: 1, Gesture: "open", Openness: 0.92,
+		X: 0.5, Y: 0.5, VX: 1.2, VY: 0.1, IndexX: 0.48, IndexY: 0.36,
+		LM: makeLM(0.5, 0.5),
+	})
+	for i := 0; i < 6; i++ {
+		scene.updateCameraGesture(0.05, 0, 0, 1200, 780)
+	}
+	if !scene.scattered {
+		t.Fatal("expected open palm hold to scatter tree into nebula")
+	}
+	if len(scene.shockWaves) == 0 {
+		t.Fatal("expected shockWaves to spawn on open palm scatter")
+	}
+	if math.Abs(scene.hand.windX) < 0.1 {
+		t.Fatalf("expected hand sweep VX to drive snow windX, got %v", scene.hand.windX)
+	}
+
+	// 2. 合上手掌/握拳保持 >200ms -> 螺旋汇聚复原
+	setFrame(handFrame{
+		Hand: true, Hands: 1, Gesture: "fist", Openness: 0.12,
+		X: 0.5, Y: 0.5, IndexX: 0.5, IndexY: 0.5,
+		LM: makeLM(0.5, 0.5),
+	})
+	for i := 0; i < 6; i++ {
+		scene.updateCameraGesture(0.05, 0, 0, 1200, 780)
+	}
+	if scene.scattered {
+		t.Fatal("expected fist hold to gather nebula back into Christmas tree")
+	}
+
+	// 3. 比耶保持 >280ms -> 波浪染色切换主题
+	prevTheme := scene.themeIdx
+	setFrame(handFrame{
+		Hand: true, Hands: 1, Gesture: "peace", Openness: 0.55,
+		X: 0.5, Y: 0.35, IndexX: 0.48, IndexY: 0.25,
+		LM: makeLM(0.5, 0.35),
+	})
+	for i := 0; i < 8; i++ {
+		scene.updateCameraGesture(0.05, 0, 0, 1200, 780)
+	}
+	if scene.themeIdx == prevTheme {
+		t.Fatal("expected peace gesture to switch theme")
+	}
+	if math.Abs(scene.themeWaveOriginY-0.35) > 0.05 {
+		t.Fatalf("expected theme wave origin Y near hand height 0.35, got %v", scene.themeWaveOriginY)
+	}
+
+	// 4. 验证波浪换色中途产生 waveFlash，并在结束时完全收敛
+	scene.advanceThemeTransition(themeTransitionDur * 0.45)
+	flashed := false
+	for i := range scene.treeParticles {
+		if scene.treeParticles[i].waveFlash > 0.1 {
+			flashed = true
+			break
+		}
+	}
+	if !flashed {
+		t.Fatal("expected wave-front transition to trigger waveFlash along the color wave")
+	}
+	scene.advanceThemeTransition(themeTransitionDur)
+	if scene.themeBlend != 1.0 {
+		t.Fatalf("expected themeBlend=1.0 after transition completes, got %v", scene.themeBlend)
+	}
+
+	// 5. 全息星尘手 HUD 与魔法光标正常生成 GPU 实例化数据
+	scene.instRects = scene.instRects[:0]
+	scene.instData = scene.instData[:0]
+	scene.pushHandVisuals(0.016, 0, 0, 1200, 780, blendAdditive)
+	if len(scene.instRects) < 30 {
+		t.Fatalf("expected holographic hand HUD to emit >=30 particle quads, got %d", len(scene.instRects))
 	}
 }

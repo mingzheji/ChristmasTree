@@ -44,6 +44,7 @@ func newMainViewState(ctrl *AppController) *mainViewState {
 		hudOpen: true,
 	}
 	mv.scene = newTreeScene(false, st.ThemeIdx, st.TreeZoom, false, ctrl.sound)
+	mv.scene.camGesture = ctrl.camGesture
 	mv.scene.onToast = mv.showToast
 	mv.scene.onZoomChange = func(z float64) {
 		go ctrl.SetTreeZoom(z)
@@ -120,6 +121,18 @@ func (m *mainViewState) registerShortcuts(c *ui.Context) {
 	c.OnWindowShortcut(0, ui.Key0, func() {
 		m.scene.resetView(false)
 	})
+	c.OnWindowShortcut(0, ui.KeyG, func() {
+		m.toggleCameraGesture()
+	})
+}
+
+func (m *mainViewState) toggleCameraGesture() {
+	if m.ctrl.camGesture.Enabled() {
+		m.ctrl.camGesture.Stop()
+		m.showToast("✋ 摄像头隔空手势：已关闭", false)
+		return
+	}
+	go m.ctrl.camGesture.Start()
 }
 
 func (m *mainViewState) view(c *ui.Context) {
@@ -158,8 +171,25 @@ func (m *mainViewState) view(c *ui.Context) {
 			}
 		})
 
-		// 2. 右上角工具胶囊：汇聚音效 / 八音盒 / 隐藏面板
+		// 2. 右上角工具胶囊：隔空手势 / 汇聚音效 / 八音盒 / 隐藏面板
 		ui.Row(c).Absolute().Top(18).Right(20).Gap(8).Children(func() {
+			camOn, camReady, camStatus, _ := m.ctrl.camGesture.Snapshot()
+			camLabel := "✋ 隔空手势：关"
+			if camOn {
+				if camReady {
+					camLabel = "✋ 隔空手势：开"
+				} else {
+					camLabel = "✋ 手势启动中..."
+				}
+			}
+			camTip := "开关摄像头隔空手势 (G)：张掌星云 / 握拳成树 / 单指竖琴 / 捏合缩放 / 比耶换色 / 合十许愿"
+			if camOn && camStatus != "" {
+				camTip = "当前状态：" + camStatus + " (按 G 关闭)"
+			}
+			if pillButton(c, "btn-gesture", camLabel, camOn, camTip) {
+				m.toggleCameraGesture()
+			}
+
 			sfxOn := m.ctrl.sound.SfxEnabled()
 			sfxLabel := "✦ 汇聚音效：关"
 			if sfxOn {
@@ -232,6 +262,8 @@ func (m *mainViewState) view(c *ui.Context) {
 						if hudButton(c, "btn-scatter", "化作银河星云", m.scene.scattered, "将圣诞树粒子散开为银河星云") {
 							m.scene.markInteraction()
 							m.scene.scattered = true
+							m.scene.spawnShockWave(m.scene.width*0.5, m.scene.height*0.48, 30, max(m.scene.width, m.scene.height)*0.5, 650, 0.78, 0.85, m.scene.curVis.star[1])
+							m.ctrl.sound.PlayScatter(false)
 						}
 					})
 
@@ -306,7 +338,7 @@ func (m *mainViewState) view(c *ui.Context) {
 
 					// 快捷操作提示
 					ui.Divider(c).Opacity(0.25)
-					ui.Text(c, "• 左键拖拽 360° 环绕 · 双击 / 0 复位\n• 右键手势：左右换色 · 上散下聚 · 画圈重播\n• 滚轮缩放 · 触控板双指横划旋转\n• C 换色 · R 重播 · S 音效 · M/N 音乐与切歌\n• Space 暂停 · H 面板 · F 全屏").
+					ui.Text(c, "• 隔空手势 (G)：张掌星云 · 握拳成树 · 移手旋转\n• 单指拨弦风铃 · 捏合缩放 · 比耶换色 · 合十许愿\n• 左键拖拽 360° 环绕 · 右键星轨手势 · 0 复位\n• C 换色 · R 重播 · S 音效 · M/N 音乐与切歌\n• Space 暂停 · H 面板 · F 全屏").
 						FontSize(10.5).LineHeight(1.55).TextColor(colMutedText)
 				})
 		}
@@ -321,6 +353,23 @@ func (m *mainViewState) view(c *ui.Context) {
 		if m.toastText != "" && time.Now().Before(m.toastUntil) {
 			ui.Row(c).Absolute().Top(64).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
 				toastPill(c, m.toastText, m.toastCyan)
+			})
+		}
+
+		// 6. 右下角全息星尘手状态标签（仅开启摄像头手势时浮现，不挡交互）
+		if camOn, _, camStatus, _ := m.ctrl.camGesture.Snapshot(); camOn {
+			label := camStatus
+			if label == "" {
+				label = "隔空手势运行中"
+			}
+			ui.Row(c).Absolute().Bottom(168).Right(22).Width(184).Justify(ui.Center).PassThrough().Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(4, 10).Radius(999).
+					Background(colPanelBg).
+					Border(1, colCyanBorder).
+					Children(func() {
+						ui.Box(c).Size(6, 6).Radius(999).Background(ui.Hex("#7dd3fc"))
+						ui.Text(c, label).FontSize(10.5).TextColor(colCreamText)
+					})
 			})
 		}
 	})
