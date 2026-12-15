@@ -32,6 +32,8 @@ const (
 	spriteSoftDisc   float32 = 4
 	spriteRing       float32 = 5
 	spriteAnamorphic float32 = 6
+	spriteStreak     float32 = 7
+	spriteMandala    float32 = 8
 
 	blendAdditive float32 = 0
 	blendWidget   float32 = 1
@@ -464,6 +466,9 @@ type treeParticle struct {
 
 	psx, psy, pscale, pdepth, pcamZ float64
 	rsx, rsy, rscale                float64
+	prevPSX, prevPSY                float64
+	hasPrevProj                     bool
+	screenSpeed, screenAngle        float64
 
 	// 隔空手势 3D 物理力场弹簧偏移与波浪换色闪光
 	fx, fy, fz    float64
@@ -581,11 +586,13 @@ type treeScene struct {
 	rotY         float64
 	tiltX        float64
 	targetTiltX  float64
-	zoom         float64
-	targetZoom   float64
-	zoomMin      float64
-	zoomMax      float64
-	defaultZoom  float64
+	zoom        float64
+	targetZoom  float64
+	zoomMin     float64
+	zoomMax     float64
+	defaultZoom float64
+	sleigh      reindeerSleighState
+	starFlashed bool
 
 	dragging        bool
 	gesturing       bool
@@ -694,8 +701,9 @@ func newTreeScene(isWidget bool, initialTheme int, initialZoom float64, lightBgB
 		lastFpsAt:        now,
 		fpsLabel:         "60 FPS",
 		hand:             handInteractState{x: 0.5, y: 0.5, ix: 0.5, iy: 0.5, openness: 0.5},
-		instRects:        make([]ui.Rect, 0, 4600),
-		instData:         make([]float32, 0, 4600*instanceStride),
+		sleigh:           newReindeerSleighState(),
+		instRects:        make([]ui.Rect, 0, 5600),
+		instData:         make([]float32, 0, 5600*instanceStride),
 		skyVals:          skyShader.NewValues(),
 		uTime:            skyShader.Uniform("Time"),
 		uEco:             skyShader.Uniform("Eco"),
@@ -1423,6 +1431,7 @@ func (s *treeScene) prepareSpiralGather(fromCurrent, withSound bool) {
 	s.scattered = false
 	s.assembleTime = 0
 	s.gatherNebula = fromCurrent
+	s.starFlashed = false
 	s.spiralSparkles = s.spiralSparkles[:0]
 
 	for i := range s.treeParticles {
@@ -2103,7 +2112,12 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				}
 			}
 			s.pushQuad(float32(ox+c.x), float32(oy+c.y), 14, 14, whiteRGB, float32(c.life), spriteFlare, 0, blendAdditive)
+			cAng := math.Atan2(c.vy, c.vx)
+			s.pushQuad(float32(ox+c.x-math.Cos(cAng)*18), float32(oy+c.y-math.Sin(cAng)*18), 36, 36, c.color, float32(c.life*0.85), spriteStreak, float32(-cAng), blendAdditive)
 		}
+
+		// 极光月夜星尘驯鹿雪橇彩蛋（飞越极光与弯月，向后撒落金色星尘尾迹）
+		s.updateAndPushReindeerSleigh(dt, ox, oy, w, h, eco, blendAdditive)
 
 		bokehStep := 1
 		if eco > 0.35 {
@@ -2194,6 +2208,16 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			if eco < 0.85 {
 				outerR := float32(250 * sc * (0.98 + 0.02*math.Cos(s.time*1.2) + s.musicPulse*0.03))
 				s.pushQuad(float32(sx), float32(sy), outerR, outerR*float32(perspY), vis.mist, float32(outerA*beatBoost*(1-eco*0.3)), spriteRing, 0, glowMode)
+			}
+
+			// 螺旋汇聚或开场期间：冰湖底座浮现透视压扁的双层旋转金色星芒法阵
+			if eco < 0.75 && s.assembleTime < stairClimbDur+1.2 {
+				mFade := 1.0 - smoothStep01((s.assembleTime-(stairClimbDur-0.4))/1.5)
+				if mFade > 0.01 {
+					mRad := float32(265 * sc * (0.92 + 0.08*mFade))
+					s.pushQuad(float32(sx), float32(sy), mRad, mRad*float32(perspY), vis.star[1], float32(0.46*mFade), spriteMandala, float32(s.time*0.55), glowMode)
+					s.pushQuad(float32(sx), float32(sy), mRad*0.68, mRad*0.68*float32(perspY), vis.ring, float32(0.38*mFade), spriteMandala, float32(-s.time*0.90), glowMode)
+				}
 			}
 
 			// 八音盒音符扩散全息光波环
@@ -2420,8 +2444,23 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 
 		sx, sy, sc, dp, cz, ok := s.project(px, py, pz, cosY, sinY, cosX, sinX, cx, cy, fov)
 		if !ok {
+			p.hasPrevProj = false
 			continue
 		}
+		if p.hasPrevProj && !s.paused {
+			dvx := sx - p.prevPSX
+			dvy := sy - p.prevPSY
+			spd := math.Hypot(dvx, dvy)
+			if spd < 180.0 {
+				p.screenSpeed = spd
+				p.screenAngle = math.Atan2(dvy, dvx)
+			} else {
+				p.screenSpeed = 0
+			}
+		} else if !s.paused {
+			p.screenSpeed = 0
+		}
+		p.prevPSX, p.prevPSY, p.hasPrevProj = sx, sy, true
 		p.psx, p.psy, p.pscale, p.pdepth, p.pcamZ = sx, sy, sc, dp, cz
 		if !s.paused && (s.hand.active || p.fx != 0 || p.fy != 0 || p.fz != 0 || p.fvx != 0 || p.fvy != 0 || p.fvz != 0) {
 			s.applyHandForceToParticle(p, dt, ox, oy, w, h, cosY, sinY)
@@ -2614,6 +2653,17 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			}
 		}
 		s.pushQuad(float32(p.psx), float32(p.psy), float32(sz), float32(sz), col, float32(a), sp, rot, glowMode)
+		// 高速飞行/爆散/拨动粒子：沿运动方向拉出电影级彗星光丝拖尾（Motion Streaks）
+		if eco < 0.65 && p.screenSpeed > 3.1 && p.visAlpha > 0.25 {
+			forceActive := math.Abs(p.fvx)+math.Abs(p.fvy)+math.Abs(p.fvz) > 22.0
+			if p.flightSpeed > 0.14 || forceActive || (s.scattered && p.screenSpeed > 4.2) {
+				streakR := clampFloat(p.screenSpeed*1.75, sz*1.85, 52.0)
+				trailAlpha := min(0.88, a*clampFloat((p.screenSpeed-2.6)/11.0, 0.22, 0.85))
+				tx := p.psx - math.Cos(p.screenAngle)*streakR*0.38
+				ty := p.psy - math.Sin(p.screenAngle)*streakR*0.38
+				s.pushQuad(float32(tx), float32(ty), float32(streakR), float32(streakR), col, float32(trailAlpha), spriteStreak, float32(-p.screenAngle), glowMode)
+			}
+		}
 		// 前景峰值闪烁宝石挂饰叠一层克制的微型横向电影光刃
 		if eco < 0.65 && isFront && p.kind == kindOrnament && twinkle > 0.965 && p.visAlpha > 0.9 {
 			glintW := float32(sz * (2.6 + s.musicPulse*0.9))
@@ -2646,6 +2696,13 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	// 树顶伯利恒之星辉光（电影级变形镜头横向光晕 + 主十字星芒 + 对角反旋星芒）
 	if !s.scattered && s.assembleTime > stairClimbDur-0.15 {
 		if sx, sy, sc, _, _, ok := s.project(0, topY-22, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
+			// 螺旋盘旋复原高潮：主星点亮瞬间绽放金色法阵冲击波与星尘礼花
+			if !s.isWidget && !s.starFlashed && s.assembleTime >= stairClimbDur-0.04 {
+				s.starFlashed = true
+				s.clickTopperPulse = 1.30
+				s.spawnShockWave(sx, sy, 22, min(w, h)*0.40, 540, 0.88, 0.95, vis.star[1])
+				s.spawnSoftBloom(sx-ox, sy-oy)
+			}
 			fadeIn := min(1.0, (s.assembleTime-(stairClimbDur-0.15))*1.1)
 			liveEnergy := s.musicPulse*0.32 + s.hoverGlow*0.18 + s.clickTopperPulse*0.28
 			pulse := 1.0 + math.Sin(s.time*2.4)*0.10 + liveEnergy
@@ -2796,6 +2853,11 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			continue
 		}
 		s.pushQuad(float32(ox+b.x), float32(oy+b.y), float32(b.size), float32(b.size), b.color, float32(b.alpha), b.sprite, 0, glowMode)
+		if bSpd := math.Hypot(b.vx, b.vy); bSpd > 2.2 {
+			bAng := math.Atan2(b.vy, b.vx)
+			sr := float32(clampFloat(bSpd*4.5, b.size*1.4, 28.0))
+			s.pushQuad(float32(ox+b.x-math.Cos(bAng)*float64(sr)*0.32), float32(oy+b.y-math.Sin(bAng)*float64(sr)*0.32), sr, sr, b.color, float32(b.alpha*0.58), spriteStreak, float32(-bAng), glowMode)
+		}
 	}
 
 	// 冲击波光环、星云星座连线、掌心魔法光标与右下角全息星尘手 HUD

@@ -1,9 +1,9 @@
 package main
 
-// 单次 GPU Instanced Draw 绘制全部 7 种粒子/光晕形态：
+// 单次 GPU Instanced Draw 绘制全部 9 种粒子/光晕/法阵形态：
 // instanceData(0..2) = rgb
 // instanceData(3)    = alpha
-// instanceData(4)    = kind (0=glow, 1=flare, 2=bokeh, 3=snowflake, 4=softdisc, 5=ring, 6=anamorphic)
+// instanceData(4)    = kind (0=glow, 1=flare, 2=bokeh, 3=snowflake, 4=softdisc, 5=ring, 6=anamorphic, 7=streak, 8=mandala)
 // instanceData(5)    = rotation (radians)
 // instanceData(6)    = blendMode (0=真加法发光, 1=透明挂件高亮发光, 2=普通预乘遮罩)
 // instanceData(7)    = extra (0.0..0.49=深底挂件发光, 0.5..1.0=浅色/白底宝石高对比模式)
@@ -93,7 +93,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			soft := exp(-pow((r-0.78)/0.17, 2.0)) * 0.36
 			cov = clamp((band+soft)*(1.0-smoothstep(0.92, 1.0, r))*alpha*1.25, 0.0, 0.92)
 			col = mix(deepRGB, brightRGB, clamp(band*0.55, 0.0, 0.65))
-		} else {
+		} else if kind < 6.5 {
 			// 6: anamorphic — 白底鎏金电影光刃（浓郁暖金/主题色光束 + 清晰星核，不发灰）
 			ax := abs(p.x)
 			ay := abs(p.y)
@@ -107,6 +107,31 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			cov = clamp(shape*alpha*1.15, 0.0, 0.96)
 			col = mix(deepRGB, rgb, clamp(beamSharp*0.85+beamSoft, 0.0, 1.0))
 			col = mix(col, brightRGB, clamp(core*0.65, 0.0, 0.68))
+		} else if kind < 7.5 {
+			// 7: streak — 白底高速彗星光丝（头亮尾细）
+			head := clamp((p.x+0.92)/1.52, 0.0, 1.0)
+			inSpan := smoothstep(-0.96, -0.78, p.x) * (1.0 - smoothstep(0.56, 0.78, p.x))
+			thick := 0.025 + 0.065*head
+			filament := exp(-pow(p.y/thick, 2.0)) * pow(head, 1.35) * inSpan
+			tip := exp(-dot(p-vec2(0.56, 0.0), p-vec2(0.56, 0.0))*48.0) * 0.95
+			shape := clamp(filament+tip, 0.0, 1.0)
+			cov = clamp(shape*alpha*1.12, 0.0, 0.95)
+			col = mix(deepRGB, brightRGB, clamp(tip*0.75+head*0.35, 0.0, 1.0))
+		} else {
+			// 8: mandala — 白底双层星芒符文法阵
+			ang := atan2(p.y, p.x)
+			outerRing := exp(-pow((r-0.88)/0.024, 2.0))
+			innerRing := exp(-pow((r-0.56)/0.022, 2.0)) * 0.85
+			tickBand := exp(-pow((r-0.80)/0.032, 2.0)) * smoothstep(0.25, 0.72, cos(ang*24.0)) * 0.85
+			sec3 := 2.0943951
+			a1 := mod(ang+sec3*0.5, sec3) - sec3*0.5
+			a2 := mod(ang+1.04719755+sec3*0.5, sec3) - sec3*0.5
+			triMask := 1.0 - smoothstep(0.75, 0.82, r)
+			hex1 := exp(-pow((abs(r*cos(a1)-0.39))/0.018, 2.0)) * triMask
+			hex2 := exp(-pow((abs(r*cos(a2)-0.39))/0.018, 2.0)) * triMask
+			shape := clamp(outerRing+innerRing+tickBand+(hex1+hex2)*0.82, 0.0, 1.0) * (1.0 - smoothstep(0.94, 1.0, r))
+			cov = clamp(shape*alpha*1.15, 0.0, 0.94)
+			col = mix(deepRGB, brightRGB, clamp(outerRing*0.45+(hex1+hex2)*0.35, 0.0, 0.85))
 		}
 
 		// 严格预乘输出 (rgb * cov, cov)，确保边缘全透明且绝无黑边
@@ -170,7 +195,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		soft := exp(-pow((r-0.78)/0.18, 2.0)) * 0.32
 		intensity = (band + soft) * (1.0 - smoothstep(0.92, 1.0, r)) * alpha
 		outRGB = mix(rgb, vec3(1.0), clamp(band*0.65, 0.0, 1.0)) * intensity
-	} else {
+	} else if kind < 6.5 {
 		// 6: anamorphic — 电影级变形镜头横向光晕 + 微妙光学色散（专用于树顶主星与高光宝石）
 		ax := abs(p.x)
 		ay := abs(p.y)
@@ -198,6 +223,51 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		coreRGB := mix(rgb, vec3(1.0), 0.92) * core
 		outRGB = (beamRGB + softRGB + coreRGB) * alpha
 		intensity = clamp(beamSharp+beamSoft+core+ghost1+ghost2, 0.0, 1.35) * alpha
+	} else if kind < 7.5 {
+		// 7: streak — 高速彗星光丝（运动拖尾：前端炽白星核 + 细长流光丝尾，随速度旋转对齐）
+		head := clamp((p.x+0.94)/1.54, 0.0, 1.0)
+		inSpan := smoothstep(-0.98, -0.78, p.x) * (1.0 - smoothstep(0.54, 0.78, p.x))
+		coreW := 0.022 + 0.052*head
+		haloW := 0.085 + 0.135*head
+		filament := exp(-pow(p.y/coreW, 2.0)) * pow(head, 1.45) * inSpan
+		softTail := exp(-pow(p.y/haloW, 2.0)) * pow(head, 1.15) * inSpan * 0.42
+		tipDist := p - vec2(0.56, 0.0)
+		tipCore := exp(-dot(tipDist, tipDist)*56.0) * 0.96
+		edgeClip := 1.0 - smoothstep(0.90, 1.0, r)
+		shape := (filament + softTail + tipCore) * edgeClip
+		intensity = clamp(shape, 0.0, 1.35) * alpha
+		whiteMix := clamp(tipCore*0.88+filament*0.52, 0.0, 1.0)
+		outRGB = mix(rgb, vec3(1.0), whiteMix) * intensity
+	} else {
+		// 8: mandala — 奇异博士过程式金色星芒符文法阵（外环+24刻度符文+双反旋六芒星+内环辉光）
+		ang := atan2(p.y, p.x)
+		outerRing := exp(-pow((r-0.88)/0.020, 2.0))
+		outerGlow := exp(-pow((r-0.88)/0.075, 2.0)) * 0.34
+		innerRing := exp(-pow((r-0.55)/0.018, 2.0)) * 0.88
+		innerGlow := exp(-pow((r-0.55)/0.065, 2.0)) * 0.28
+		// 外圈 24 段神圣刻度符文
+		runeWave := smoothstep(0.28, 0.76, cos(ang*24.0))
+		runeTicks := exp(-pow((r-0.80)/0.030, 2.0)) * runeWave * 0.92
+		// 6 处主星轨宝石节点
+		nodeWave := pow(max(0.0, cos(ang*6.0)), 14.0)
+		nodes := exp(-pow((r-0.88)/0.048, 2.0)) * nodeWave * 0.95
+		// 两个互倒等边三角形构成精致六芒星 (R = 0.78, 内切距 = 0.39)
+		sec3 := 2.0943951
+		a1 := mod(ang+sec3*0.5, sec3) - sec3*0.5
+		a2 := mod(ang+1.04719755+sec3*0.5, sec3) - sec3*0.5
+		triMask := 1.0 - smoothstep(0.75, 0.81, r)
+		dHex1 := abs(r*cos(a1) - 0.39)
+		dHex2 := abs(r*cos(a2) - 0.39)
+		hexSharp := (exp(-pow(dHex1/0.015, 2.0)) + exp(-pow(dHex2/0.015, 2.0))) * triMask * 0.92
+		hexGlow := (exp(-pow(dHex1/0.055, 2.0)) + exp(-pow(dHex2/0.055, 2.0))) * triMask * 0.24
+		// 中心柔和魔法星核
+		centerSpark := exp(-r*r*42.0) * 0.45
+		edgeFade := 1.0 - smoothstep(0.94, 1.0, r)
+
+		sharp := (outerRing + innerRing + runeTicks + nodes + hexSharp) * edgeFade
+		glow := (outerGlow + innerGlow + hexGlow + centerSpark) * edgeFade
+		intensity = clamp(sharp+glow, 0.0, 1.45) * alpha
+		outRGB = mix(rgb, vec3(1.0), clamp(sharp*0.58+nodes*0.35, 0.0, 0.95)) * intensity
 	}
 
 	if mode < 0.5 {

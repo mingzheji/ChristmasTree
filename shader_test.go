@@ -34,6 +34,9 @@ func TestShadersAndAudioCompile(t *testing.T) {
 	if snd := synthWandChimeNote(880.0); snd == nil {
 		t.Fatal("synthWandChimeNote returned nil")
 	}
+	if snd := synthSleighBellsSound(); snd == nil {
+		t.Fatal("synthSleighBellsSound returned nil")
+	}
 }
 
 func TestMainButtonsClickable(t *testing.T) {
@@ -307,11 +310,55 @@ func TestCameraGestureStage2Effects(t *testing.T) {
 		t.Fatalf("expected themeBlend=1.0 after transition completes, got %v", scene.themeBlend)
 	}
 
-	// 5. 全息星尘手 HUD 与魔法光标正常生成 GPU 实例化数据
+	// 5. 全息星尘手 HUD 与魔法光标正常生成 GPU 实例化数据（含双层旋转金色星芒法阵）
 	scene.instRects = scene.instRects[:0]
 	scene.instData = scene.instData[:0]
 	scene.pushHandVisuals(0.016, 0, 0, 1200, 780, blendAdditive)
 	if len(scene.instRects) < 30 {
 		t.Fatalf("expected holographic hand HUD to emit >=30 particle quads, got %d", len(scene.instRects))
+	}
+	foundMandala := false
+	for i := 0; i < len(scene.instData); i += instanceStride {
+		if scene.instData[i+4] == spriteMandala {
+			foundMandala = true
+			break
+		}
+	}
+	if !foundMandala {
+		t.Fatal("expected magic mandala instances to be emitted for hand aura / shockwave")
+	}
+}
+
+func TestReindeerSleighAlwaysOnAndStreaks(t *testing.T) {
+	ctrl := newAppController()
+	defer ctrl.sound.StopAll()
+	scene := newTreeScene(false, 0, 0, false, ctrl.sound)
+
+	// 1. 极光月夜星尘驯鹿雪橇默认常驻飞翔，持续渲染与撒落尾迹
+	if !scene.sleigh.active {
+		t.Fatal("expected reindeer sleigh to be active by default")
+	}
+	scene.sleigh.progress = 0.35
+	scene.instRects = scene.instRects[:0]
+	scene.instData = scene.instData[:0]
+	scene.updateAndPushReindeerSleigh(0.016, 0, 0, 1200, 780, 0, blendAdditive)
+	if len(scene.instRects) < 35 {
+		t.Fatalf("expected reindeer sleigh to emit >=35 stardust quads, got %d", len(scene.instRects))
+	}
+	if len(scene.sleigh.trail) == 0 {
+		t.Fatal("expected reindeer sleigh to shed trailing stardust sparks")
+	}
+
+	// 2. 飞出画面后短暂间隔自动衔接下一趟（持续循环）
+	scene.sleigh.progress = 1.07
+	scene.updateAndPushReindeerSleigh(0.05, 0, 0, 1200, 780, 0, blendAdditive)
+	if scene.sleigh.active {
+		t.Fatal("expected sleigh to pause briefly off-screen after finishing a pass")
+	}
+	for i := 0; i < 60; i++ {
+		scene.updateAndPushReindeerSleigh(0.05, 0, 0, 1200, 780, 0, blendAdditive)
+	}
+	if !scene.sleigh.active {
+		t.Fatal("expected always-on sleigh to automatically start next pass")
 	}
 }

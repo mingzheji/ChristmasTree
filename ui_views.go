@@ -338,7 +338,7 @@ func (m *mainViewState) view(c *ui.Context) {
 
 					// 快捷操作提示
 					ui.Divider(c).Opacity(0.25)
-					ui.Text(c, "• 隔空手势 (G)：张掌星云 · 握拳成树 · 移手旋转\n• 单指拨弦风铃 · 捏合缩放 · 比耶换色 · 合十许愿\n• 左键拖拽 360° 环绕 · 右键星轨手势 · 0 复位\n• C 换色 · R 重播 · S 音效 · M/N 音乐与切歌\n• Space 暂停 · H 面板 · F 全屏").
+					ui.Text(c, "• 隔空手势 (G)：张掌星云 · 握拳成树 · 移手旋转\n• 单指拨弦风铃 · 捏合缩放 · 比耶换色 · 合十许愿\n• C 换色 · R 重播 · S 音效 · M/N 音乐与切歌\n• 左键拖拽 360° 环绕 · 右键星轨手势 · 0 复位\n• Space 暂停 · H 面板 · F 全屏").
 						FontSize(10.5).LineHeight(1.55).TextColor(colMutedText)
 				})
 		}

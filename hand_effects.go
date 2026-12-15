@@ -21,7 +21,7 @@ var fingertipSet = map[int]bool{
 	4: true, 8: true, 12: true, 16: true, 20: true,
 }
 
-// shockWave 表示手势触发瞬间的扩散能量光环与变形镜头耀斑。
+// shockWave 表示手势触发瞬间的扩散能量光环、过程式魔法阵与变形镜头耀斑。
 type shockWave struct {
 	x, y       float64
 	radius     float64
@@ -29,6 +29,7 @@ type shockWave struct {
 	speed      float64
 	alpha      float64
 	anamorphic float64 // >0 时中心叠一层电影级横向光刃
+	mandala    float64 // >0 时中心展开旋转金色星芒法阵
 	color      rgb3
 }
 
@@ -140,28 +141,36 @@ func (s *treeScene) triggerWishRain(ox, oy, w, h float64) {
 			col = pickRGB(t.ornaments)
 		}
 		s.burstList = append(s.burstList, burstDust{
-			x:     w*0.5 + randRange(-80, 80),
-			y:     h*0.34 + randRange(-60, 60),
-			vx:    math.Cos(ang) * spd,
-			vy:    math.Sin(ang)*spd - randRange(0.8, 2.4),
-			size:  randRange(8, 20),
-			alpha: 1.0,
-			decay: randRange(0.008, 0.016),
-			color: col,
+			x:      w*0.5 + randRange(-80, 80),
+			y:      h*0.34 + randRange(-60, 60),
+			vx:     math.Cos(ang) * spd,
+			vy:     math.Sin(ang)*spd - randRange(0.8, 2.4),
+			size:   randRange(8, 20),
+			alpha:  1.0,
+			decay:  randRange(0.008, 0.016),
+			color:  col,
 			sprite: sp,
 		})
+	}
+	// 许愿联动彩蛋：同时召唤星尘驯鹿雪橇飞越极光弯月！
+	if !s.sleigh.active {
+		s.summonReindeerSleigh(false)
 	}
 	if s.audio != nil {
 		s.audio.PlayWishChord()
 	}
 	if s.onToast != nil {
-		s.onToast("🙏 双手合十 · 许愿星雨降临", true)
+		s.onToast("🙏 双手合十 · 许愿星雨与驯鹿雪橇降临", true)
 	}
 }
 
 func (s *treeScene) spawnShockWave(x, y, startR, maxR, speed, alpha, anamorphic float64, col rgb3) {
 	if len(s.shockWaves) >= 8 {
 		s.shockWaves = s.shockWaves[1:]
+	}
+	mandala := 0.0
+	if anamorphic > 0.5 {
+		mandala = 0.95
 	}
 	s.shockWaves = append(s.shockWaves, shockWave{
 		x:          x,
@@ -171,6 +180,7 @@ func (s *treeScene) spawnShockWave(x, y, startR, maxR, speed, alpha, anamorphic 
 		speed:      speed,
 		alpha:      alpha,
 		anamorphic: anamorphic,
+		mandala:    mandala,
 		color:      col,
 	})
 }
@@ -513,7 +523,7 @@ func (s *treeScene) applyHandForceToParticle(p *treeParticle, dt, ox, oy, w, h, 
 func (s *treeScene) pushHandVisuals(dt, ox, oy, w, h float64, glowMode float32) {
 	vis := &s.curVis
 
-	// 1. 冲击波扩散光环 + 电影变形镜头耀斑
+	// 1. 冲击波扩散光环 + 双层旋转星芒法阵 + 电影变形镜头耀斑
 	for i := len(s.shockWaves) - 1; i >= 0; i-- {
 		sw := &s.shockWaves[i]
 		if !s.paused {
@@ -521,12 +531,18 @@ func (s *treeScene) pushHandVisuals(dt, ox, oy, w, h float64, glowMode float32) 
 			sw.speed *= math.Exp(-1.6 * dt)
 			sw.alpha *= math.Exp(-2.35 * dt)
 			sw.anamorphic *= math.Exp(-4.2 * dt)
+			sw.mandala *= math.Exp(-3.1 * dt)
 		}
 		if sw.radius > sw.maxR || sw.alpha < 0.012 {
 			s.shockWaves = slices.Delete(s.shockWaves, i, i+1)
 			continue
 		}
 		s.pushQuad(float32(sw.x), float32(sw.y), float32(sw.radius), float32(sw.radius), sw.color, float32(sw.alpha), spriteRing, 0, glowMode)
+		if sw.mandala > 0.02 {
+			mR := float32(min(sw.radius*0.82, 230.0))
+			s.pushQuad(float32(sw.x), float32(sw.y), mR, mR, vis.star[1], float32(sw.mandala*0.82), spriteMandala, float32(s.time*1.1), glowMode)
+			s.pushQuad(float32(sw.x), float32(sw.y), mR*0.66, mR*0.66, vis.ring, float32(sw.mandala*0.68), spriteMandala, float32(-s.time*1.65), glowMode)
+		}
 		if sw.anamorphic > 0.02 {
 			bw := float32(180 + sw.radius*1.45)
 			bh := float32(28 + sw.anamorphic*26)
@@ -609,22 +625,30 @@ func (s *treeScene) pushHandVisuals(dt, ox, oy, w, h float64, glowMode float32) 
 		}
 
 		e := float32(hs.energy)
-		s.pushQuad(float32(cx), float32(cy), float32(ringR), float32(ringR), ringCol, 0.58*e, spriteRing, float32(s.time*1.2), glowMode)
-		s.pushQuad(float32(cx), float32(cy), float32(ringR*0.62), float32(ringR*0.62), coreCol, 0.34*e, spriteBokeh, 0, glowMode)
-		s.pushQuad(float32(cx), float32(cy), 18*e, 18*e, coreCol, 0.88*e, spriteFlare, float32(s.time*0.9), glowMode)
+		// 奇异博士式双层反旋金色星芒法阵（随手势蓄力或张掌/合十动态盛放！）
+		mandalaBoost := 0.34 + hs.holdProgress*0.66
+		if hs.gesture == "open" || hs.gesture == "prayer" || hs.gesture == "peace" {
+			mandalaBoost = max(mandalaBoost, 0.72)
+		}
+		outerMR := float32(ringR * (1.28 + hs.holdProgress*0.42))
+		innerMR := float32(ringR * (0.82 + hs.holdProgress*0.24))
+		s.pushQuad(float32(cx), float32(cy), outerMR, outerMR, ringCol, float32(0.76*mandalaBoost)*e, spriteMandala, float32(s.time*0.95), glowMode)
+		s.pushQuad(float32(cx), float32(cy), innerMR, innerMR, coreCol, float32(0.68*mandalaBoost)*e, spriteMandala, float32(-s.time*1.55), glowMode)
+		s.pushQuad(float32(cx), float32(cy), float32(ringR*0.62), float32(ringR*0.62), coreCol, 0.32*e, spriteBokeh, 0, glowMode)
+		s.pushQuad(float32(cx), float32(cy), 18*e, 18*e, coreCol, 0.90*e, spriteFlare, float32(s.time*0.9), glowMode)
 		if hs.gesture == "open" || hs.gesture == "point" || hs.gesture == "prayer" {
-			s.pushQuad(float32(cx), float32(cy), float32(ringR*1.65), 14*e, ringCol, 0.42*e, spriteAnamorphic, 0, glowMode)
+			s.pushQuad(float32(cx), float32(cy), float32(ringR*1.65), 14*e, ringCol, 0.45*e, spriteAnamorphic, 0, glowMode)
 		}
 
-		// 手势蓄力进度弧（张掌/握拳/比耶/合十保持时沿光环亮起一圈蓄力星点）
+		// 手势蓄力进度弧（外沿逐颗点亮星轨宝石）
 		if hs.holdProgress > 0.02 {
 			dots := 14
 			lit := int(math.Ceil(hs.holdProgress * float64(dots)))
 			for k := 0; k < lit; k++ {
 				ang := -math.Pi/2 + float64(k)/float64(dots)*math.Pi*2
-				px := cx + math.Cos(ang)*(ringR+7)
-				py := cy + math.Sin(ang)*(ringR+7)
-				s.pushQuad(float32(px), float32(py), 5.8, 5.8, vis.star[0], 0.92*e, spriteGlow, 0, glowMode)
+				px := cx + math.Cos(ang)*(float64(outerMR)+6)
+				py := cy + math.Sin(ang)*(float64(outerMR)+6)
+				s.pushQuad(float32(px), float32(py), 5.8, 5.8, vis.star[0], 0.94*e, spriteGlow, 0, glowMode)
 			}
 		}
 	}

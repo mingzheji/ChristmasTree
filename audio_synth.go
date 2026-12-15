@@ -113,10 +113,11 @@ type soundEngine struct {
 	trackIdx      int
 	assembleSnd   *audio.Sound
 	assemblePl    *audio.Player
-	scatterSnd    *audio.Sound
-	themeChimeSnd *audio.Sound
-	wishChordSnd  *audio.Sound
-	wandNotes     []*audio.Sound
+	scatterSnd     *audio.Sound
+	themeChimeSnd  *audio.Sound
+	wishChordSnd   *audio.Sound
+	sleighBellsSnd *audio.Sound
+	wandNotes      []*audio.Sound
 	lastWandAt    time.Time
 	lastWandIdx   int
 	noteCache     map[uint64]*audio.Sound
@@ -137,11 +138,12 @@ func newSoundEngine() *soundEngine {
 	se := &soundEngine{
 		sfxOn:         true,
 		noteCache:     make(map[uint64]*audio.Sound, 40),
-		assembleSnd:   synthAssembleSound(),
-		scatterSnd:    synthScatterSound(),
-		themeChimeSnd: synthThemeChimeSound(),
-		wishChordSnd:  synthWishChordSound(),
-		wandNotes:     wand,
+		assembleSnd:    synthAssembleSound(),
+		scatterSnd:     synthScatterSound(),
+		themeChimeSnd:  synthThemeChimeSound(),
+		wishChordSnd:   synthWishChordSound(),
+		sleighBellsSnd: synthSleighBellsSound(),
+		wandNotes:      wand,
 		lastWandIdx:   -1,
 	}
 	return se
@@ -320,6 +322,20 @@ func (se *soundEngine) PlayWishChord() {
 
 	pl := snd.Play()
 	pl.SetVolume(0.84)
+}
+
+// PlaySleighBells 播放极光月夜驯鹿雪橇掠过夜空时的清脆远处银铃声。
+func (se *soundEngine) PlaySleighBells() {
+	se.mu.Lock()
+	if !se.sfxOn || se.sleighBellsSnd == nil {
+		se.mu.Unlock()
+		return
+	}
+	snd := se.sleighBellsSnd
+	se.mu.Unlock()
+
+	pl := snd.Play()
+	pl.SetVolume(0.62)
 }
 
 // PlayWandNote 隔空单指星尘竖琴：按高度 (0=底部低音 .. 1=顶部高音) 触发五声音阶水晶风铃。
@@ -712,6 +728,56 @@ func synthWandChimeNote(freq float64) *audio.Sound {
 		env2 := att * math.Exp(-t*11.0) * 0.045
 		s := math.Sin(2.0*math.Pi*freq*t)*env1 + math.Sin(2.0*math.Pi*freq*2.756*t)*env2
 		buf[i] = float32(s)
+	}
+	return audio.NewSound(audioSampleRate, 1, buf)
+}
+
+// synthSleighBellsSound 合成极光月夜驯鹿雪橇掠过时的空灵清脆银铃（由远及近再远去的立体感包络）。
+func synthSleighBellsSound() *audio.Sound {
+	const totalDur = 3.2
+	n := int(audioSampleRate * totalDur)
+	buf := make([]float32, n)
+	dt := 1.0 / audioSampleRate
+
+	// 规律轻快的 8 组雪橇铜铃抖动 + 清澈高音星光泛音
+	bellModes := []float64{2637.0, 3136.0, 3520.0, 4186.0, 5274.0}
+	shakes := []float64{0.15, 0.42, 0.68, 0.96, 1.24, 1.54, 1.88, 2.24}
+	for sIdx, t0 := range shakes {
+		// 钟形距离包络：中间段最清晰，首尾渐弱
+		distEnv := math.Sin(clampFloat((t0+0.15)/2.7, 0.08, 0.96) * math.Pi)
+		baseStart := int(t0 * audioSampleRate)
+		for b := 0; b < 4; b++ {
+			jitter := float64(b) * 0.022
+			start := baseStart + int(jitter*audioSampleRate)
+			dur := int(0.36 * audioSampleRate)
+			f1 := bellModes[(sIdx+b)%len(bellModes)]
+			f2 := f1 * 1.498
+			amp := (0.042 - float64(b)*0.005) * distEnv
+			for k := 0; k < dur && start+k < n; k++ {
+				lt := float64(k) * dt
+				att := min(1.0, lt/0.004)
+				env := att * math.Exp(-lt*14.5) * amp
+				sample := (math.Sin(2.0*math.Pi*f1*lt)*0.65 + math.Sin(2.0*math.Pi*f2*lt)*0.35) * env
+				buf[start+k] += float32(sample)
+			}
+		}
+	}
+
+	// 叠加柔和的月夜高音星铃滑音 (E6 -> G6 -> C7)
+	gleam := []float64{1318.51, 1567.98, 2093.0}
+	for i, freq := range gleam {
+		start := int((0.55 + float64(i)*0.22) * audioSampleRate)
+		dur := int(1.65 * audioSampleRate)
+		for k := 0; k < dur && start+k < n; k++ {
+			lt := float64(k) * dt
+			att := min(1.0, lt/0.02)
+			env := att * math.Exp(-lt*2.3) * 0.042
+			buf[start+k] += float32(math.Sin(2.0*math.Pi*freq*lt) * env)
+		}
+	}
+
+	for i, v := range buf {
+		buf[i] = float32(math.Tanh(float64(v)))
 	}
 	return audio.NewSound(audioSampleRate, 1, buf)
 }
