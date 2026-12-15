@@ -20,8 +20,8 @@ var (
 	colMutedText   = ui.RGBA(212, 222, 236, 0.64)
 	colBtnBg       = ui.RGBA(255, 255, 255, 0.06)
 	colBtnHover    = ui.RGBA(255, 255, 255, 0.15)
-	colBtnActive1  = ui.RGBA(251, 211, 141, 0.30)
-	colBtnActive2  = ui.RGBA(167, 139, 250, 0.24)
+	colBtnActive1  = ui.RGBA(255, 196, 109, 0.24)
+	colBtnActive2  = ui.RGBA(255, 175, 68, 0.09)
 )
 
 var widgetScalePresets = []float64{0.85, 1.0, 1.25}
@@ -136,6 +136,11 @@ func (m *mainViewState) toggleCameraGesture() {
 }
 
 func (m *mainViewState) view(c *ui.Context) {
+	theme := *c.Theme()
+	theme.Accent = ui.Hex("#62ded1")
+	theme.InactiveAccent = theme.Accent
+	theme.Border = ui.RGBA(173, 219, 239, 0.15)
+	c.SetTheme(&theme)
 	c.Root().Background(ui.Hex("#030612"))
 	m.registerShortcuts(c)
 
@@ -152,98 +157,42 @@ func (m *mainViewState) view(c *ui.Context) {
 			canvasBox.Cursor(ui.CursorGrab)
 		}
 
-		// 1. 顶部居中：常驻桌面按钮（外层容器 PassThrough，仅按钮本身吃点击）
-		ui.Row(c).Absolute().Top(16).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
-			btn := ui.ButtonBase(c.Key("btn-pin")).
-				Padding(7, 16).Radius(999).
-				Background(colPanelBg).
-				Border(1, colPanelBorder).
-				Cursor(ui.CursorPointer).
-				Tooltip("隐藏主窗口，常驻到桌面挂件 (Alt+Shift+P · 鼠标穿透 Alt+Shift+T)")
-			if btn.Hovered() {
-				btn.Background(colPanelBgDark).Border(1, colGoldBorder)
-			}
-			btn.Children(func() {
-				ui.Text(c, "✦ 常驻桌面").FontSize(12).TextColor(colGoldText)
-			})
-			if btn.Clicked() {
-				go m.ctrl.PinToDesktop()
-			}
-		})
-
-		// 2. 右上角工具胶囊：隔空手势 / 汇聚音效 / 八音盒 / 隐藏面板
+		// H hides the entire overlay. Hover the upper right corner to bring back the control.
 		ui.Row(c).Absolute().Top(18).Right(20).Gap(8).Children(func() {
-			camOn, camReady, camStatus, _ := m.ctrl.camGesture.Snapshot()
-			camLabel := "✋ 隔空手势：关"
-			if camOn {
-				if camReady {
-					camLabel = "✋ 隔空手势：开"
-				} else {
-					camLabel = "✋ 手势启动中..."
-				}
-			}
-			camTip := "开关摄像头隔空手势 (G)：张掌星云 / 握拳成树 / 单指竖琴 / 捏合缩放 / 比耶换色 / 合十许愿"
-			if camOn && camStatus != "" {
-				camTip = "当前状态：" + camStatus + " (按 G 关闭)"
-			}
-			if pillButton(c, "btn-gesture", camLabel, camOn, camTip) {
-				m.toggleCameraGesture()
-			}
-
-			sfxOn := m.ctrl.sound.SfxEnabled()
-			sfxLabel := "✦ 汇聚音效：关"
-			if sfxOn {
-				sfxLabel = "✦ 汇聚音效：开"
-			}
-			if pillButton(c, "btn-sfx", sfxLabel, sfxOn, "开关粒子汇聚成圣诞树时的星尘音效 (S)") {
-				on := m.ctrl.sound.ToggleSfx()
-				if on {
-					m.showToast("粒子汇聚音效：已开启", false)
-				} else {
-					m.showToast("粒子汇聚音效：已静音", false)
-				}
-			}
-
-			musicOn := m.ctrl.sound.MusicEnabled()
-			musicLabel := "♪ 八音盒：关"
-			if musicOn {
-				musicLabel = "♪ 八音盒：开"
-			}
-			if pillButton(c, "btn-music", musicLabel, musicOn, "开关圣诞八音盒旋律 (M)") {
-				on := m.ctrl.sound.ToggleMusic()
-				if on {
-					m.showToast("圣诞八音盒："+m.ctrl.sound.TrackLabel(), false)
-				} else {
-					m.showToast("圣诞八音盒：已关闭", false)
-				}
-			}
-
-			trackLabel := "♫ " + m.ctrl.sound.TrackLabel()
-			if pillButton(c, "btn-track", trackLabel, musicOn, "切换八音盒曲目：平安夜 / 铃儿响叮当 (N)") {
-				label := m.ctrl.NextMusicTrack()
-				m.showToast("♪ 切换曲目："+label, false)
-			}
-
-			hudLabel := "显示面板 (H)"
 			if m.hudOpen {
-				hudLabel = "隐藏面板 (H)"
-			}
-			if pillButton(c, "btn-hud", hudLabel, false, "显示或隐藏左侧控制面板 (H)") {
-				m.hudOpen = !m.hudOpen
+				if pillButton(c, "btn-pin", "✦ 常驻桌面", false, "常驻桌面 (Alt+Shift+P) · 穿透 (Alt+Shift+T)") {
+					go m.ctrl.PinToDesktop()
+				}
+				if pillButton(c, "btn-hud", "隐藏面板 (H)", false, "进入纯净画面，按 H 恢复") {
+					m.hudOpen = false
+				}
+			} else {
+				show := ui.ButtonBase(c.Key("btn-show")).Padding(7, 14).Radius(999).Cursor(ui.CursorPointer)
+				if show.Hovered() || show.FocusVisible() {
+					show.Background(colPanelBg).Border(1, colPanelBorder)
+				} else {
+					show.Opacity(0)
+				}
+				show.Children(func() {
+					ui.Text(c, "显示面板 (H)").FontSize(12).TextColor(colCreamText)
+				})
+				if show.Clicked() {
+					m.hudOpen = true
+				}
 			}
 		})
 
 		// 3. 左侧控制面板 HUD（按 H 可收起）
 		if m.hudOpen {
-			ui.Column(c).Absolute().Top(18).Left(20).Width(258).
-				Padding(16, 18).Radius(18).Gap(9).
-				Background(colPanelBg).
+			ui.Column(c).Absolute().Top(18).Left(20).Width(248).
+				Padding(18, 16).Radius(18).Gap(9).
+				Gradient(ui.RGBA(11, 28, 51, 0.93), ui.RGBA(5, 10, 26, 0.90), 160).
 				Border(1, colPanelBorder).
 				Shadow(0, 14, 34, 0, ui.RGBA(0, 0, 0, 0.45)).
 				Children(func() {
 					// 标题 + FPS
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-						ui.Text(c, "星尘梦境 · 圣诞树").FontSize(13).FontWeight(600).TextColor(colGoldText)
+						ui.Text(c, "✦ 星尘梦境").FontSize(17).LetterSpacing(2).FontWeight(600).TextColor(colGoldText)
 						ui.Box(c).Padding(2, 8).Radius(999).
 							Background(ui.RGBA(253, 230, 138, 0.10)).
 							Border(1, ui.RGBA(253, 230, 138, 0.28)).
@@ -270,12 +219,12 @@ func (m *mainViewState) view(c *ui.Context) {
 					// 梦境氛围色块
 					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
 						ui.Text(c, "梦境氛围").FontSize(11).TextColor(colMutedText)
-						ui.Text(c, "快捷键 C").FontSize(10).TextColor(colMutedText)
+						ui.Text(c, m.scene.theme().label+"  ·  C").FontSize(11).TextColor(colCreamText)
 					})
 					ui.Row(c).FillWidth().Gap(7).Children(func() {
 						for idx, th := range themes {
 							active := idx == m.scene.themeIdx
-							sw := ui.ButtonBase(c.Key("sw-"+th.key)).
+							sw := ui.ButtonBase(c.Key("sw-" + th.key)).
 								Grow(1).Height(24).Radius(8).
 								LinearGradient(ui.LinearGradient{
 									Angle: 135,
@@ -317,6 +266,60 @@ func (m *mainViewState) view(c *ui.Context) {
 						m.scene.initSnow()
 					}
 
+					ui.Divider(c).Opacity(0.45)
+					ui.Row(c).FillWidth().Gap(7).Children(func() {
+						camOn, camReady, camStatus, _ := m.ctrl.camGesture.Snapshot()
+						camLabel := "隔空手势：关"
+						if camOn {
+							if camReady {
+								camLabel = "隔空手势：开"
+							} else {
+								camLabel = "手势启动中..."
+							}
+						}
+						camTip := "开关摄像头隔空手势 (G)：张掌星云 / 握拳成树 / 单指竖琴 / 捏合缩放 / 比耶换色 / 合十许愿"
+						if camOn && camStatus != "" {
+							camTip = "当前状态：" + camStatus + " (按 G 关闭)"
+						}
+						if hudButton(c, "btn-gesture", camLabel, camOn, camTip) {
+							m.toggleCameraGesture()
+						}
+						sfxOn := m.ctrl.sound.SfxEnabled()
+						sfxLabel := "✦ 汇聚音效：关"
+						if sfxOn {
+							sfxLabel = "✦ 汇聚音效：开"
+						}
+						if hudButton(c, "btn-sfx", sfxLabel, sfxOn, "开关粒子汇聚成圣诞树时的星尘音效 (S)") {
+							on := m.ctrl.sound.ToggleSfx()
+							if on {
+								m.showToast("粒子汇聚音效：已开启", false)
+							} else {
+								m.showToast("粒子汇聚音效：已静音", false)
+							}
+						}
+					})
+					ui.Row(c).FillWidth().Gap(7).Children(func() {
+						musicOn := m.ctrl.sound.MusicEnabled()
+						musicLabel := "♪ 八音盒：关"
+						if musicOn {
+							musicLabel = "♪ 八音盒：开"
+						}
+						if hudButton(c, "btn-music", musicLabel, musicOn, "开关圣诞八音盒旋律 (M)") {
+							on := m.ctrl.sound.ToggleMusic()
+							if on {
+								m.showToast("圣诞八音盒："+m.ctrl.sound.TrackLabel(), false)
+							} else {
+								m.showToast("圣诞八音盒：已关闭", false)
+							}
+						}
+
+						trackLabel := "♫ " + m.ctrl.sound.TrackLabel()
+						if hudButton(c, "btn-track", trackLabel, musicOn, "切换八音盒曲目：平安夜 / 铃儿响叮当 (N)") {
+							label := m.ctrl.NextMusicTrack()
+							m.showToast("♪ 切换曲目："+label, false)
+						}
+					})
+
 					// 暂停 / 全屏
 					ui.Row(c).FillWidth().Gap(7).Children(func() {
 						pLabel := "暂停 (Space)"
@@ -336,18 +339,13 @@ func (m *mainViewState) view(c *ui.Context) {
 						}
 					})
 
-					// 快捷操作提示
-					ui.Divider(c).Opacity(0.25)
-					ui.Text(c, "• 隔空手势 (G)：张掌星云 · 握拳成树 · 移手旋转\n• 单指拨弦风铃 · 捏合缩放 · 比耶换色 · 合十许愿\n• C 换色 · R 重播 · S 音效 · M/N 音乐与切歌\n• 左键拖拽 360° 环绕 · 右键星轨手势 · 0 复位\n• Space 暂停 · H 面板 · F 全屏").
-						FontSize(10.5).LineHeight(1.55).TextColor(colMutedText)
+					ui.Text(c, "拖动旋转  ·  滚轮缩放  ·  右键绘制星轨").FontSize(11).TextColor(colMutedText)
 				})
-		}
 
-		// 4. 底部诗意标题（PassThrough 不阻挡鼠标交互）
-		ui.Column(c).Absolute().Bottom(24).Left(0).Right(0).AlignItems(ui.Center).Gap(4).PassThrough().Children(func() {
-			ui.Text(c, "MERRY CHRISTMAS").FontSize(28).FontWeight(300).LetterSpacing(8).TextColor(ui.RGBA(253, 232, 178, 0.92))
-			ui.Text(c, "STARDUST & WINTER LIGHT").FontSize(10.5).LetterSpacing(4.5).TextColor(ui.RGBA(235, 228, 215, 0.48))
-		})
+			ui.Column(c).Absolute().Bottom(18).Left(0).Right(0).AlignItems(ui.Center).PassThrough().Children(func() {
+				ui.Text(c, "MERRY CHRISTMAS").FontSize(18).FontWeight(300).LetterSpacing(7).TextColor(ui.RGBA(255, 232, 178, 0.90))
+			})
+		}
 
 		// 5. 轻量状态提示 Toast（PassThrough 不阻挡鼠标交互）
 		if m.toastText != "" && time.Now().Before(m.toastUntil) {

@@ -74,6 +74,14 @@ func TestMainButtonsClickable(t *testing.T) {
 	if mv.hudOpen {
 		t.Fatal("expected hudOpen=false after clicking 隐藏面板 (H)")
 	}
+	tr.Move(1130, 32)
+	if err := tr.Click("显示面板 (H)"); err != nil || !mv.hudOpen {
+		t.Fatalf("could not restore hidden panel by mouse: %v", err)
+	}
+	small := ui.NewTester(mv.view, 800, 560)
+	if err := small.Click("继续 (Space)"); err != nil || mv.scene.paused {
+		t.Fatalf("bottom controls unreachable at minimum window size: %v", err)
+	}
 }
 
 func TestWidgetCornersTransparentAndButtonsClickable(t *testing.T) {
@@ -360,5 +368,63 @@ func TestReindeerSleighAlwaysOnAndStreaks(t *testing.T) {
 	}
 	if !scene.sleigh.active {
 		t.Fatal("expected always-on sleigh to automatically start next pass")
+	}
+}
+
+func TestStereoSoundstage(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		pcm      []float32
+		duration float64
+	}{
+		{"assembly", assemblePCM(), 5},
+		{"bell with bass", musicBoxPCM(392, 196), 2.85},
+		{"high bell", musicBoxPCM(880, 0), 2.85},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if len(tc.pcm) != 2*int(tc.duration*audioSampleRate) {
+				t.Fatalf("incorrect stereo sample count %d", len(tc.pcm))
+			}
+			var peak, width float64
+			for i := 0; i < len(tc.pcm); i += 2 {
+				l, r := float64(tc.pcm[i]), float64(tc.pcm[i+1])
+				peak = max(peak, math.Abs(l), math.Abs(r))
+				width += (l - r) * (l - r)
+			}
+			if math.IsNaN(peak) || peak < 0.05 || peak >= 0.95 || width < 0.01 {
+				t.Fatalf("invalid stereo mix: peak %v, side energy %v", peak, width)
+			}
+			if tc.pcm[len(tc.pcm)-1] != 0 || tc.pcm[len(tc.pcm)-2] != 0 {
+				t.Fatal("release should end at zero in both channels")
+			}
+		})
+	}
+}
+
+func TestAssemblyResizeAndClimb(t *testing.T) {
+	scene := newTreeScene(false, 0, 0, false, nil)
+	scene.ensureSize(800, 560)
+	if !scene.assemblePending || scene.assembleTime != 0 {
+		t.Fatal("initial resize skipped the intro")
+	}
+	scene.assembleTime, scene.assemblePending = 1.2, false
+	scene.ensureSize(1600, 900)
+	if scene.assemblePending || scene.assembleTime != 1.2 {
+		t.Fatal("resizing restarted the intro")
+	}
+	for i := range scene.treeParticles {
+		p := &scene.treeParticles[i]
+		start := max(0.0, p.targetS-p.climbSpan)
+		last := start
+		for step := 0; step <= 20; step++ {
+			next := p.climbProgress(start, float64(step)/20)
+			if next < last || next > p.targetS+1e-9 {
+				t.Fatalf("particle %d overshot or reversed at step %d", i, step)
+			}
+			last = next
+		}
+		if math.Abs(last-p.targetS) > 1e-9 {
+			t.Fatalf("particle %d did not reach its target", i)
+		}
 	}
 }

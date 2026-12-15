@@ -107,26 +107,26 @@ var pentatonicWandFreqs = []float64{
 
 // soundEngine 使用 mygo/audio 跨平台原生音频（Windows/macOS 通用），合成粒子汇聚音效、手势风铃与圣诞八音盒。
 type soundEngine struct {
-	mu            sync.Mutex
-	sfxOn         bool
-	musicOn       bool
-	trackIdx      int
-	assembleSnd   *audio.Sound
-	assemblePl    *audio.Player
+	mu             sync.Mutex
+	sfxOn          bool
+	musicOn        bool
+	trackIdx       int
+	assembleSnd    *audio.Sound
+	assemblePl     *audio.Player
 	scatterSnd     *audio.Sound
 	themeChimeSnd  *audio.Sound
 	wishChordSnd   *audio.Sound
 	sleighBellsSnd *audio.Sound
 	wandNotes      []*audio.Sound
-	lastWandAt    time.Time
-	lastWandIdx   int
-	noteCache     map[uint64]*audio.Sound
-	musicStopCh   chan struct{}
-	musicNoteIdx  int
-	noteSeq       uint64
-	lastNoteAt    time.Time
-	lastNotePitch float64
-	lastNoteBass  bool
+	lastWandAt     time.Time
+	lastWandIdx    int
+	noteCache      map[uint64]*audio.Sound
+	musicStopCh    chan struct{}
+	musicNoteIdx   int
+	noteSeq        uint64
+	lastNoteAt     time.Time
+	lastNotePitch  float64
+	lastNoteBass   bool
 }
 
 func newSoundEngine() *soundEngine {
@@ -136,15 +136,15 @@ func newSoundEngine() *soundEngine {
 		wand[i] = synthWandChimeNote(f)
 	}
 	se := &soundEngine{
-		sfxOn:         true,
-		noteCache:     make(map[uint64]*audio.Sound, 40),
+		sfxOn:          true,
+		noteCache:      make(map[uint64]*audio.Sound, 40),
 		assembleSnd:    synthAssembleSound(),
 		scatterSnd:     synthScatterSound(),
 		themeChimeSnd:  synthThemeChimeSound(),
 		wishChordSnd:   synthWishChordSound(),
 		sleighBellsSnd: synthSleighBellsSound(),
 		wandNotes:      wand,
-		lastWandIdx:   -1,
+		lastWandIdx:    -1,
 	}
 	return se
 }
@@ -286,7 +286,12 @@ func (se *soundEngine) PlayScatter(widgetMode bool) {
 		return
 	}
 	snd := se.scatterSnd
+	old := se.assemblePl
+	se.assemblePl = nil
 	se.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
 
 	vol := 0.80
 	if widgetMode {
@@ -406,27 +411,40 @@ func (se *soundEngine) StopAll() {
 }
 
 func (se *soundEngine) runMusicLoop(stopCh <-chan struct{}) {
+	var next time.Time
 	for {
 		se.mu.Lock()
+		if se.musicStopCh != stopCh {
+			se.mu.Unlock()
+			return
+		}
 		track := melodyTracks[se.trackIdx%len(melodyTracks)]
 		n := track.notes[se.musicNoteIdx%len(track.notes)]
-		se.musicNoteIdx++
 		se.mu.Unlock()
 
 		snd := se.getMelodyNoteSound(n.freq, n.bass)
-		pl := snd.Play()
-		pl.SetVolume(0.75)
-
 		se.mu.Lock()
-		if se.musicOn {
-			se.noteSeq++
-			se.lastNoteAt = time.Now()
-			se.lastNotePitch = clampFloat((n.freq-260.0)/620.0, 0, 1)
-			se.lastNoteBass = n.bass > 0
+		// A switch during synthesis must not start a stale note or publish a false beat.
+		if se.musicStopCh != stopCh {
+			se.mu.Unlock()
+			return
+		}
+		pl := snd.NewPlayer()
+		pl.SetVolume(0.75)
+		pl.Play()
+		se.musicNoteIdx++
+		se.noteSeq++
+		se.lastNoteAt = time.Now()
+		se.lastNotePitch = clampFloat((n.freq-260.0)/620.0, 0, 1)
+		se.lastNoteBass = n.bass > 0
+		// Schedule against the score, excluding synth time. Don't catch up after sleep.
+		if next.IsZero() || se.lastNoteAt.Sub(next) > n.dur/2 {
+			next = se.lastNoteAt
 		}
 		se.mu.Unlock()
 
-		timer := time.NewTimer(n.dur)
+		next = next.Add(n.dur)
+		timer := time.NewTimer(time.Until(next))
 		select {
 		case <-stopCh:
 			timer.Stop()
@@ -452,11 +470,45 @@ func (se *soundEngine) getMelodyNoteSound(freq, bass float64) *audio.Sound {
 	return snd
 }
 
-// synthAssembleSound 合成粒子螺旋化作圣诞树的三段式音效（44.1kHz 单声道 float32 PCM）：
-// 1. 粉红噪声带通扫频旋风 (0.0s - 2.75s)
-// 2. 加速攀升的 Lydian Major-9 竖琴/钢片琴星光琶音 (0.10s - 2.65s)
-// 3. 树顶主星绽放时的璀璨风铃和弦与温暖底音 (2.68s - 4.95s)
+// Early reflections have different path lengths in each ear. The dry signal
+// stays centred at the climax and folds down to mono without phase inversion.
+func stereoRoom(mono []float32, pan float64, orbit bool) []float32 {
+	pcm := make([]float32, len(mono)*2)
+	const fade = audioSampleRate / 40
+	for i, v := range mono {
+		if orbit {
+			u := min(1.0, float64(i)/(audioSampleRate*stairClimbDur))
+			pan = 0.48 * math.Cos(2*math.Pi*stairTurns*u) * (1 - u*u)
+		}
+		pcm[i*2] = v * float32(1-pan)
+		pcm[i*2+1] = v * float32(1+pan)
+	}
+	for _, tap := range [...]struct {
+		ms          int
+		left, right float32
+	}{
+		{31, 0.12, 0.03}, {47, 0.03, 0.12}, {83, 0.08, 0.02},
+		{113, 0.02, 0.07}, {173, 0.05, 0.01}, {227, 0.01, 0.04},
+	} {
+		delay := tap.ms * audioSampleRate / 1000
+		for i := delay; i < len(mono); i++ {
+			pcm[i*2] += mono[i-delay] * tap.left
+			pcm[i*2+1] += mono[i-delay] * tap.right
+		}
+	}
+	for i, v := range pcm {
+		release := min(1.0, float64(len(mono)-1-i/2)/fade)
+		pcm[i] = float32(math.Tanh(float64(v)*0.86) * release)
+	}
+	return pcm
+}
+
 func synthAssembleSound() *audio.Sound {
+	return audio.NewSound(audioSampleRate, 2, assemblePCM())
+}
+
+// Rising filtered wind, accelerating harp, then a bell chord on the star flash.
+func assemblePCM() []float32 {
 	const totalDur = 5.0
 	totalSamples := int(audioSampleRate * totalDur)
 	buf := make([]float32, totalSamples)
@@ -532,7 +584,7 @@ func synthAssembleSound() *audio.Sound {
 	// 3) 树顶伯利恒之星点亮瞬间的璀璨风铃和弦收尾
 	chord := []float64{523.25, 783.99, 987.77, 1318.51, 1567.98, 2093.0}
 	for idx, freq := range chord {
-		tStart := 2.68 + float64(idx)*0.028
+		tStart := starIgnition + float64(idx)*0.028
 		startSample := int(tStart * audioSampleRate)
 		amp := 0.092 / (1.0 + float64(idx)*0.18)
 		nLen := int(2.20 * audioSampleRate)
@@ -552,53 +604,38 @@ func synthAssembleSound() *audio.Sound {
 		}
 	}
 
-	// 柔和温暖的底层共鸣垫音 (C4)
-	padStart := int(2.62 * audioSampleRate)
-	padLen := int(2.32 * audioSampleRate)
-	for k := 0; k < padLen; k++ {
-		pos := padStart + k
-		if pos >= totalSamples {
-			break
-		}
-		lt := float64(k) * dt
-		attack := min(1.0, lt/0.28)
-		env := attack * math.Exp(-lt*1.35) * 0.095
-		buf[pos] += float32(math.Sin(2.0*math.Pi*261.63*lt) * env)
+	// The short pitch drop resolves to C2 under a sustained C3/G3.
+	for i := int(math.Round(starIgnition * audioSampleRate)); i < len(buf); i++ {
+		t := max(0.0, float64(i)*dt-starIgnition)
+		phase := 2 * math.Pi * 65.406 * t
+		strike := math.Sin(phase+8*(1-math.Exp(-22*t))) * min(1.0, t/0.012) * math.Exp(-4.3*t)
+		pad := (math.Sin(phase*2) + 0.53*math.Sin(phase*3)) * min(1.0, t/0.22) * math.Exp(-1.55*t)
+		buf[i] += float32(0.19*strike + 0.11*pad)
 	}
-
-	// 柔顺软限幅防削波
-	for i, v := range buf {
-		buf[i] = float32(math.Tanh(float64(v)))
-	}
-
-	return audio.NewSound(audioSampleRate, 1, buf)
+	return stereoRoom(buf, 0, true)
 }
 
-// synthMusicBoxNote 合成单个八音盒音符（高八度清澈正弦 + 泛音 + 可选温暖低音）。
 func synthMusicBoxNote(freq, bassFreq float64) *audio.Sound {
-	const dur = 2.85
-	n := int(audioSampleRate * dur)
-	buf := make([]float32, n)
-	dt := 1.0 / audioSampleRate
+	return audio.NewSound(audioSampleRate, 2, musicBoxPCM(freq, bassFreq))
+}
 
-	for i := 0; i < n; i++ {
-		t := float64(i) * dt
-		att1 := min(1.0, t/0.022)
-		env1 := att1 * math.Exp(-t*1.85) * 0.14
-		att2 := min(1.0, t/0.015)
-		env2 := att2 * math.Exp(-t*4.8) * 0.032
-
-		s := math.Sin(2.0*math.Pi*(freq*2.0)*t)*env1 +
-			math.Sin(2.0*math.Pi*(freq*4.0)*t)*env2
-
+// A wooden body under the tuned tine, with short inharmonic attack partials.
+func musicBoxPCM(freq, bassFreq float64) []float32 {
+	buf := make([]float32, int(audioSampleRate*2.85))
+	for i := range buf {
+		t := float64(i) / audioSampleRate
+		phase := 2 * math.Pi * freq * t
+		body := 0.059 * math.Sin(phase) * math.Exp(-2.9*t)
+		tine := (0.098*math.Sin(phase*2) + 0.024*math.Sin(phase*2.003)) * math.Exp(-2.2*t)
+		attack := 0.029*math.Sin(phase*4.012)*math.Exp(-9*t) + 0.012*math.Sin(phase*5.41)*math.Exp(-21*t)
+		sample := (body + tine + attack) * min(1.0, t/0.007)
 		if bassFreq > 0 {
-			attB := min(1.0, t/0.22)
-			envB := attB * math.Exp(-t*1.25) * 0.075
-			s += math.Sin(2.0*math.Pi*bassFreq*t) * envB
+			bass := 2 * math.Pi * bassFreq * t
+			sample += (0.090*math.Sin(bass) + 0.032*math.Sin(2*bass)) * min(1.0, t/0.09) * math.Exp(-1.65*t)
 		}
-		buf[i] = float32(s)
+		buf[i] = float32(sample)
 	}
-	return audio.NewSound(audioSampleRate, 1, buf)
+	return stereoRoom(buf, clampFloat(math.Log2(freq/440)*0.24, -0.22, 0.22), false)
 }
 
 // synthScatterSound 合成张开手掌星云爆散音效：轻盈下行带通星尘气浪 + 梦境五声散射风铃。
@@ -656,10 +693,7 @@ func synthScatterSound() *audio.Sound {
 		buf[i] += float32((math.Sin(2.0*math.Pi*196.0*t)*0.55 + math.Sin(2.0*math.Pi*261.63*t)*0.45) * env)
 	}
 
-	for i, v := range buf {
-		buf[i] = float32(math.Tanh(float64(v)))
-	}
-	return audio.NewSound(audioSampleRate, 1, buf)
+	return audio.NewSound(audioSampleRate, 2, stereoRoom(buf, 0, false))
 }
 
 // synthThemeChimeSound 合成切换主题/彩色光浪扫过时的清脆星光和弦。

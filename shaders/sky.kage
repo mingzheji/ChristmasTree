@@ -15,116 +15,114 @@ var (
 	MoonCol    vec3
 )
 
-func curtainBand(uv vec2, baseY, amp1, freq1, spd1, amp2, freq2, spd2, rayFreq, raySpd, heightScale float) float {
-	wave := sin(uv.x*freq1+Time*spd1)*amp1 + cos(uv.x*freq2-Time*spd2)*amp2
-	edgeY := baseY + wave
-	// 光幕下沿亮边缘 + 向上丝滑延展的垂直极光帷幕
-	dy := edgeY - uv.y
-	above := smoothstep(-0.025, 0.018, dy)
-	upFade := exp(-max(0.0, dy)*heightScale) * (1.0 - smoothstep(0.32, 0.56, dy))
-	rim := exp(-dy*dy*520.0) * 0.72
-	// 纵向褶皱光束纹路
-	fold := sin(uv.x*rayFreq+sin(uv.x*5.5+Time*0.28)*2.1+Time*raySpd)*0.5 + 0.5
-	rays := 0.42 + 0.58*pow(fold, 1.35)
-	// 左右边缘柔和收束
-	horiz := smoothstep(0.0, 0.14, uv.x) * (1.0 - smoothstep(0.86, 1.0, uv.x))
-	return (upFade*0.88 + rim) * above * rays * horiz
+// Continuous along each fold, with much finer striations across it.
+func curtain(uv vec2, phase float) float {
+	x := uv.x + (uv.x-0.5)*uv.y*0.32
+	t := Time*0.17 + phase
+	a := x*6.7 + t
+	b := x*13.0 - t*1.4
+	edge := 0.30 + sin(a)*0.10 + sin(b)*0.038 + sin(x*23.0+t)*0.012
+	d := edge - uv.y
+	f := x*52.0 + sin(a)*5.0 + sin(b)*1.6 + t*2.0
+	fold := 0.65 + 0.24*sin(f) + 0.11*sin(f*2.3+t)
+	silk := 0.87 + 0.09*cos(f*5.7) + 0.04*sin(f*13.0)
+	return (smoothstep(-0.016, 0.008, d)*exp(-max(d, 0.0)*10.0)*silk +
+		0.48*exp(-d*d*1200.0) + 0.18*exp(-d*d*64.0))*fold
+}
+
+func hash(n float) float {
+	v := fract(n*0.1031)
+	v *= v + 33.33
+	return fract(v*(v+v))
+}
+
+// Piecewise linear heights keep the snowy ridges angular.
+func ridge(x float) float {
+	i := floor(x)
+	return mix(hash(i), hash(i+1.0), fract(x))
+}
+
+func peaks(x float) float {
+	return ridge(x*9.0)*0.095 + ridge(x*23.0)*0.049 + ridge(x*65.0)*0.019 +
+		ridge(x*164.0)*0.009 + ridge(x*387.0)*0.004
 }
 
 func Fragment(dst vec4, pos vec2) vec4 {
-	sz := rectSize()
-	uv := pos / max(sz, vec2(1.0))
-
-	// 1. 垂直深邃夜空渐变（0 -> 0.56 -> 1.0）
-	var col vec3
-	if uv.y < 0.56 {
-		col = mix(BgTop, BgMid, uv.y/0.56)
-	} else {
-		col = mix(BgMid, BgBot, (uv.y-0.56)/0.44)
+	sz := max(rectSize(), vec2(1.0))
+	uv := pos / sz
+	aspect := sz.x / sz.y
+	x := (uv.x-0.5)*aspect
+	side := smoothstep(0.04, 0.56, abs(x))
+	ice := mix(vec3(0.22, 0.48, 0.95), Aurora1.rgb, 0.49)
+	tint := mix(ice, Aurora3.rgb, 0.32)
+	horizon := 0.765
+	y := uv.y
+	water := y - horizon
+	ripple := 0.0
+	if water > 0.0 {
+		// Compress the reflected landscape and break it into moving strips.
+		line := water*630.0 + sin(x*21.0+Time)*0.85 + sin(x*57.0-Time)*0.36
+		ripple = ridge(line+Time*1.4) - 0.5
+		x += ripple*(0.012+water*0.18)
+		y = horizon - water*1.9 + ripple*(0.024+water*0.20)
 	}
 
-	// 2. 三层流动丝带帘幕北极光（随八音盒节拍与隔空手掌位置柔和呼吸偏摆）
-	handShiftX := (HandPos.x - 0.5) * 0.18 * HandEnergy
-	handShiftY := (HandPos.y - 0.5) * 0.045 * HandEnergy
-	uvA1 := vec2(uv.x-handShiftX*0.85, uv.y-handShiftY*0.7)
-	uvA2 := vec2(uv.x+handShiftX*0.55, uv.y-handShiftY*0.45)
-
-	fade := (1.0 - Eco*0.24) * (1.0 + Beat*0.26 + HandEnergy*0.22)
-	aspect := sz.x / max(sz.y, 1.0)
-
-	b1 := curtainBand(uvA1, 0.34, 0.042, 4.4, 0.24, 0.022, 9.2, 0.36, 24.0, 0.52, 5.4)
-	b2 := curtainBand(uvA2, 0.26, 0.036, 5.6, -0.19, 0.018, 11.5, 0.29, 31.0, -0.44, 6.2)
-	b3 := curtainBand(uvA1, 0.42, 0.032, 3.6, 0.15, 0.016, 7.8, -0.22, 19.0, 0.34, 6.8) * step(Eco, 0.75)
-
-	// 极光大范围散射环境辉晕，保证光幕与夜空融合自然
-	c1 := vec2(0.48+sin(Time*0.20)*0.16+handShiftX*0.8, 0.24+cos(Time*0.15)*0.04)
-	d1 := (uv - c1) * vec2(1.0, 1.45/max(aspect, 0.6))
-	ambient1 := exp(-dot(d1, d1)*5.5) * 0.46
-
-	c2 := vec2(0.56+cos(Time*0.16)*0.19-handShiftX*0.5, 0.32+sin(Time*0.22)*0.035)
-	d2 := (uv - c2) * vec2(1.0, 1.45/max(aspect, 0.6))
-	ambient2 := exp(-dot(d2, d2)*7.0) * 0.38
-
-	col += Aurora1.rgb * (b1*1.45 + ambient1) * Aurora1.a * fade
-	col += Aurora2.rgb * (b2*1.38 + ambient2) * Aurora2.a * fade
-	col += Aurora3.rgb * (b3 * 1.25) * Aurora3.a * fade
-
-	// 2.5 极微弱星光体积光束（God Rays，随节拍与隔空手势柔和浮现）
-	rayOrigin := vec2(0.5+handShiftX*0.35, 0.12)
-	rp := (uv - rayOrigin) * vec2(aspect, 1.0)
-	rDist := length(rp)
-	rAng := atan2(rp.y, rp.x)
-	shafts := pow(max(0.0, sin(rAng*7.0+Time*0.22)*0.5+0.5), 3.0) * 0.6 +
-		pow(max(0.0, cos(rAng*11.0-Time*0.17)*0.5+0.5), 4.0) * 0.4
-	rayMask := exp(-rDist*2.1) * smoothstep(-0.08, 0.25, uv.y-0.08) * (1.0 - smoothstep(0.68, 0.94, uv.y))
-	rayStrength := (0.032 + Beat*0.042 + HandEnergy*0.048) * (1.0 - Eco*0.5)
-	col += mix(Aurora2.rgb, MoonCol, 0.55) * shafts * rayMask * rayStrength
-
-	// 隔空手掌所在位置的极光微光呼应（不喧宾夺主）
+	col := mix(BgTop, BgMid, smoothstep(0.0, 0.61, y))
+	col += tint * (0.04+side*0.25)*exp(-abs(y-0.68)*7.4)
+	shift := (HandPos-vec2(0.5))*HandEnergy
+	if y < 0.60 {
+		q := vec2(uv.x, y) - shift*vec2(0.16, 0.08)
+		fade := (0.34+side*0.66)*(1.0+Beat*0.35+HandEnergy*0.24-Eco*0.28)
+		fade *= 1.0-smoothstep(0.46, 0.60, y)
+		first := curtain(q, 0.0)
+		second := curtain(vec2(1.0-q.x, q.y+0.092), 2.2)
+		col += Aurora1.rgb*Aurora1.a*first*3.5*fade
+		col += Aurora2.rgb*Aurora2.a*second*2.85*fade
+		col += Aurora3.rgb*Aurora3.a*exp(-abs(y-0.32-sin(q.x*7.0-Time*0.12)*0.11)*12.0)*fade
+	}
 	if HandEnergy > 0.01 {
-		hp := (uv - HandPos) * vec2(aspect, 1.0)
-		hAura := exp(-dot(hp, hp)*16.0) * HandEnergy * 0.11
-		col += mix(Aurora1.rgb, MoonCol, 0.4) * hAura
+		hp := (uv-HandPos)*vec2(aspect, 1.0)
+		col += mix(Aurora1.rgb, MoonCol, 0.4)*exp(-dot(hp,hp)*16.0)*HandEnergy*0.11
 	}
 
-	// 3. 右上角新月与双重柔和月晕（含极微弱暗面地球反照）
-	moonPos := vec2(sz.x*0.82, sz.y*0.16)
-	mp := pos - moonPos
+	// Crescent and a narrow ice halo.
+	mp := vec2(x-aspect*0.32, y-0.19)
 	md := length(mp)
-	moonGlowOuter := exp(-md*md/(150.0*150.0)*3.8) * (0.26 + Beat*0.05)
-	moonGlowInner := exp(-md*md/(44.0*44.0)*3.2) * 0.22
-	col += MoonCol * (moonGlowOuter + moonGlowInner)
+	col += MoonCol*(0.19*exp(-md*md*115.0) + 0.27*exp(-md*md*1140.0))
+	arc := md-0.065
+	col += ice*0.065*exp(-arc*arc*380000.0)
+	disc := 1.0-smoothstep(0.025, 0.0265, md)
+	cut := smoothstep(0.022, 0.0235, length(mp+vec2(0.010, 0.007)))
+	col = mix(col, MoonCol, disc*(0.045+cut*0.94))
 
-	discOuter := 1.0 - smoothstep(17.2, 18.6, md)
-	discCut := 1.0 - smoothstep(15.2, 16.6, length(mp-vec2(-7.0, -4.0)))
-	crescent := clamp(discOuter-discCut, 0.0, 1.0)
-	earthshine := discOuter * (1.0 - crescent) * 0.07
-	col = mix(col, MoonCol, clamp(crescent*0.92+earthshine, 0.0, 1.0))
+	if y > 0.43 {
+		// Two ranges with a valley behind the tree, then the dark treeline.
+		far := 0.74 - side*0.078 - peaks(x+3.2)
+		near := 0.79 - side*0.084 - peaks(x+7.4)*0.82
+		snow := 1.0-smoothstep(0.0, 0.065, y-far)
+		facet := ridge((x+y*0.66)*52.0)*0.60 + ridge((x-y*0.52)*158.0)*0.40
+		rock := BgMid + tint*(0.12+snow*(0.075+smoothstep(0.44, 0.58, facet)*0.31))
+		col = mix(col, rock, smoothstep(far-0.001, far+0.001, y))
+		col = mix(col, BgMid*0.72+ice*(0.025+0.06*facet), smoothstep(near-0.001, near+0.001, y))
+		mist := exp(-abs(y-0.734)*43.0)
+		col += tint*mist*0.16
+		bank := 0.763 - side*(0.02*ridge(x*8.0)+0.015)
+		pine := x*104.0 + 0.16*sin(x*71.0)
+		height := (0.007+0.03*hash(floor(pine)))*side
+		branches := fract((bank-y)*175.0+hash(floor(pine)))
+		tip := (1.0-abs(fract(pine)-0.5)*(2.0+branches*1.3))*height
+		col = mix(col, BgBot*0.78+ice*0.026, smoothstep(bank-tip-0.001, bank-tip+0.001, y))
+	}
 
-	// 4. 远景雪山剪影与冬季地平线微雾（仅占画面底部 15%，衬托前景冰湖倒影）
-	farRidge := 0.855 - 0.042*sin(uv.x*4.6+0.6) - 0.022*sin(uv.x*11.3+2.1) - 0.010*cos(uv.x*23.0)
-	nearRidge := 0.892 - 0.028*sin(uv.x*6.2+2.7) - 0.014*cos(uv.x*15.5+0.4) - 0.006*sin(uv.x*34.0)
+	if water > 0.0 {
+		moonX := x-aspect*0.32
+		glint := exp(-moonX*moonX*185.0)*smoothstep(0.22, 0.5, ripple)
+		col = mix(BgBot, col, 0.56) + ice*(0.05+ripple*0.052)
+		col += MoonCol*glint*0.32 + tint*0.16*exp(-water*145.0)
+		col = mix(col, BgBot, smoothstep(0.03, 0.25, water)*0.88)
+	}
 
-	// 地平线微雾光带（反射极光与月光）
-	horizonMist := exp(-pow((uv.y-0.84)/0.085, 2.0)) * (0.085 + Beat*0.025) * (1.0 - Eco*0.3)
-	col += mix(Aurora1.rgb, MoonCol, 0.45) * horizonMist
-
-	// 远山剪影 + 细微月光山脊勾边
-	farMask := smoothstep(farRidge-0.004, farRidge+0.005, uv.y)
-	farRim := exp(-pow((uv.y-farRidge)/0.0042, 2.0)) * 0.14
-	farCol := BgBot*0.72 + Aurora1.rgb*0.03
-	col = mix(col, farCol, farMask*0.62)
-	col += mix(MoonCol, Aurora1.rgb, 0.45) * farRim * (1.0 - smoothstep(0.88, 0.94, uv.y))
-
-	// 近山剪影（下方向冰湖底部自然淡出，不遮挡树底光环与倒影）
-	nearMask := smoothstep(nearRidge-0.003, nearRidge+0.004, uv.y) * (1.0 - smoothstep(0.92, 0.99, uv.y))
-	nearCol := BgBot * 0.56
-	col = mix(col, nearCol, nearMask*0.58)
-
-	// 5. 柔和电影暗角（Vignette），聚焦中央 3D 圣诞树与星尘光晕
-	vp := uv - vec2(0.5, 0.5)
-	vignette := 1.0 - smoothstep(0.38, 0.92, dot(vp, vp)*1.85)*0.34
-	col *= vignette
-
+	vp := uv-vec2(0.5)
+	col *= 1.0-smoothstep(0.15, 0.48, dot(vp,vp))*0.60
 	return vec4(col, 1.0)
 }

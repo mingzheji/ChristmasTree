@@ -34,6 +34,7 @@ const (
 	spriteAnamorphic float32 = 6
 	spriteStreak     float32 = 7
 	spriteMandala    float32 = 8
+	spriteThread     float32 = 9
 
 	blendAdditive float32 = 0
 	blendWidget   float32 = 1
@@ -41,14 +42,15 @@ const (
 
 	themeTransitionDur = 0.75
 
-	treeH   = 590.0
-	baseR   = 250.0
-	topY    = -treeH * 0.55
-	botY    = treeH * 0.45
-	floorY  = botY + 34.0
+	treeH  = 590.0
+	baseR  = 250.0
+	topY   = -treeH * 0.55
+	botY   = treeH * 0.45
+	floorY = botY + 34.0
 
 	stairTurns    = 5.5
 	stairClimbDur = 2.85
+	starIgnition  = stairClimbDur - 0.04
 
 	defaultTiltX = 0.12
 	tiltSoftMin  = -0.22
@@ -232,25 +234,25 @@ var themes = []themeConfig{
 		label:        "流金梦境",
 		swatchColors: [3]ui.Color{ui.Hex("#fff9e6"), ui.Hex("#f5c36c"), ui.Hex("#5eead4")},
 		bgTop:        hexRGB("#040716"),
-		bgMid:        hexRGB("#0d1633"),
+		bgMid:        hexRGB("#081535"),
 		bgBot:        hexRGB("#040712"),
-		aurora1:      hexRGB("#5eead4"), aurora1A: 0.10,
-		aurora2:      hexRGB("#fbd38d"), aurora2A: 0.09,
-		aurora3:      hexRGB("#a78bfa"), aurora3A: 0.07,
-		moon:         hexRGB("#fff8e7"),
-		leaves:       hexSlice("#fef3c7", "#f6d38b", "#e6fffa", "#6ee7b7", "#99f6e4", "#fffbeb"),
-		ribbon:       hexSlice("#ffffff", "#fff9e6", "#fde08d", "#f6c162"),
-		ornaments:    hexSlice("#ffffff", "#fda4af", "#fde047", "#bae6fd", "#f9a8d4"),
-		snowCluster:  hexSlice("#ffffff", "#fef9e7", "#e0f2fe", "#fde68a"),
-		gifts:        hexSlice("#f59e0b", "#fb7185", "#38bdf8", "#fde68a"),
-		giftRibbon:   hexRGB("#fffbeb"),
-		halo:         hexSlice("#fffbeb", "#fde68a", "#bae6fd"),
-		star:         hexSlice("#ffffff", "#fffbe6", "#fde08d"),
-		firefly:      hexRGB("#fde68a"),
-		ring:         hexRGB("#f6d38b"),
-		mist:         hexRGB("#fde68a"),
-		bokeh:        hexSlice("#fde68a", "#93c5fd", "#fbcfe8", "#5eead4"),
-		widgetShade:  hexRGB("#060a1a"), widgetShadeA: 0.50,
+		aurora1:      hexRGB("#14ffd9"), aurora1A: 0.13,
+		aurora2: hexRGB("#8262ff"), aurora2A: 0.13,
+		aurora3: hexRGB("#308aff"), aurora3A: 0.09,
+		moon:        hexRGB("#fff8e7"),
+		leaves:      hexSlice("#009981", "#02d3ac", "#2bdbcc", "#1077ac", "#68ffce", "#ffad34"),
+		ribbon:      hexSlice("#ffdc76", "#ffb52b", "#ff9428", "#ffce69"),
+		ornaments:   hexSlice("#ffbf38", "#ff5334", "#ffaf36", "#fff2ba", "#ff7742"),
+		snowCluster: hexSlice("#ffffff", "#fef9e7", "#e0f2fe", "#fde68a"),
+		gifts:       hexSlice("#f59e0b", "#fb7185", "#38bdf8", "#fde68a"),
+		giftRibbon:  hexRGB("#fffbeb"),
+		halo:        hexSlice("#fffbeb", "#fde68a", "#bae6fd"),
+		star:        hexSlice("#ffffff", "#fffbe6", "#fde08d"),
+		firefly:     hexRGB("#fde68a"),
+		ring:        hexRGB("#ffab39"),
+		mist:        hexRGB("#36dcca"),
+		bokeh:       hexSlice("#fde68a", "#93c5fd", "#fbcfe8", "#5eead4"),
+		widgetShade: hexRGB("#060a1a"), widgetShadeA: 0.50,
 		light: lightPalette{
 			leaves:      hexSlice("#047857", "#059669", "#0f766e", "#15803d", "#d97706", "#b45309"),
 			ribbon:      hexSlice("#d97706", "#f59e0b", "#b45309", "#ca8a04"),
@@ -273,22 +275,22 @@ var themes = []themeConfig{
 		bgMid:        hexRGB("#071535"),
 		bgBot:        hexRGB("#02040d"),
 		aurora1:      hexRGB("#38bdf8"), aurora1A: 0.14,
-		aurora2:      hexRGB("#6366f1"), aurora2A: 0.11,
-		aurora3:      hexRGB("#fde094"), aurora3A: 0.07,
-		moon:         hexRGB("#f0f7ff"),
-		leaves:       hexSlice("#ffffff", "#e0f2fe", "#93c5fd", "#60a5fa", "#38bdf8", "#dbeafe"),
-		ribbon:       hexSlice("#ffffff", "#e0f2fe", "#bae6fd", "#fef3c7"),
-		ornaments:    hexSlice("#ffffff", "#fde68a", "#7dd3fc", "#c4b5fd", "#f0f9ff"),
-		snowCluster:  hexSlice("#ffffff", "#e0f2fe", "#bae6fd", "#fef3c7"),
-		gifts:        hexSlice("#60a5fa", "#a78bfa", "#fde68a", "#38bdf8"),
-		giftRibbon:   hexRGB("#ffffff"),
-		halo:         hexSlice("#e0f2fe", "#93c5fd", "#fef3c7"),
-		star:         hexSlice("#ffffff", "#e0f2fe", "#fde68a"),
-		firefly:      hexRGB("#bae6fd"),
-		ring:         hexRGB("#60a5fa"),
-		mist:         hexRGB("#38bdf8"),
-		bokeh:        hexSlice("#60a5fa", "#93c5fd", "#fde68a", "#a5b4fc"),
-		widgetShade:  hexRGB("#03091c"), widgetShadeA: 0.54,
+		aurora2: hexRGB("#6366f1"), aurora2A: 0.11,
+		aurora3: hexRGB("#fde094"), aurora3A: 0.07,
+		moon:        hexRGB("#f0f7ff"),
+		leaves:      hexSlice("#ffffff", "#e0f2fe", "#93c5fd", "#60a5fa", "#38bdf8", "#dbeafe"),
+		ribbon:      hexSlice("#ffffff", "#e0f2fe", "#bae6fd", "#fef3c7"),
+		ornaments:   hexSlice("#ffffff", "#fde68a", "#7dd3fc", "#c4b5fd", "#f0f9ff"),
+		snowCluster: hexSlice("#ffffff", "#e0f2fe", "#bae6fd", "#fef3c7"),
+		gifts:       hexSlice("#60a5fa", "#a78bfa", "#fde68a", "#38bdf8"),
+		giftRibbon:  hexRGB("#ffffff"),
+		halo:        hexSlice("#e0f2fe", "#93c5fd", "#fef3c7"),
+		star:        hexSlice("#ffffff", "#e0f2fe", "#fde68a"),
+		firefly:     hexRGB("#bae6fd"),
+		ring:        hexRGB("#60a5fa"),
+		mist:        hexRGB("#38bdf8"),
+		bokeh:       hexSlice("#60a5fa", "#93c5fd", "#fde68a", "#a5b4fc"),
+		widgetShade: hexRGB("#03091c"), widgetShadeA: 0.54,
 		light: lightPalette{
 			leaves:      hexSlice("#1d4ed8", "#2563eb", "#0284c7", "#0369a1", "#4338ca", "#1e40af"),
 			ribbon:      hexSlice("#0284c7", "#d97706", "#4f46e5", "#0369a1"),
@@ -311,22 +313,22 @@ var themes = []themeConfig{
 		bgMid:        hexRGB("#0a1738"),
 		bgBot:        hexRGB("#030610"),
 		aurora1:      hexRGB("#2dd4bf"), aurora1A: 0.13,
-		aurora2:      hexRGB("#c084fc"), aurora2A: 0.10,
-		aurora3:      hexRGB("#38bdf8"), aurora3A: 0.08,
-		moon:         hexRGB("#eef8ff"),
-		leaves:       hexSlice("#f0f9ff", "#7dd3fc", "#67e8f9", "#a5b4fc", "#d8b4fe", "#ffffff"),
-		ribbon:       hexSlice("#ffffff", "#e0f2fe", "#a5f3fc", "#e9d5ff"),
-		ornaments:    hexSlice("#ffffff", "#d8b4fe", "#67e8f9", "#fbcfe8", "#fef08a"),
-		snowCluster:  hexSlice("#ffffff", "#cffafe", "#e9d5ff", "#e0f2fe"),
-		gifts:        hexSlice("#2dd4bf", "#c084fc", "#67e8f9", "#fbcfe8"),
-		giftRibbon:   hexRGB("#f0f9ff"),
-		halo:         hexSlice("#e0f2fe", "#a5f3fc", "#ddd6fe"),
-		star:         hexSlice("#ffffff", "#e0f2fe", "#a5f3fc"),
-		firefly:      hexRGB("#a5f3fc"),
-		ring:         hexRGB("#7dd3fc"),
-		mist:         hexRGB("#7dd3fc"),
-		bokeh:        hexSlice("#67e8f9", "#d8b4fe", "#e0f2fe", "#818cf8"),
-		widgetShade:  hexRGB("#040a1d"), widgetShadeA: 0.50,
+		aurora2: hexRGB("#c084fc"), aurora2A: 0.10,
+		aurora3: hexRGB("#38bdf8"), aurora3A: 0.08,
+		moon:        hexRGB("#eef8ff"),
+		leaves:      hexSlice("#f0f9ff", "#7dd3fc", "#67e8f9", "#a5b4fc", "#d8b4fe", "#ffffff"),
+		ribbon:      hexSlice("#ffffff", "#e0f2fe", "#a5f3fc", "#e9d5ff"),
+		ornaments:   hexSlice("#ffffff", "#d8b4fe", "#67e8f9", "#fbcfe8", "#fef08a"),
+		snowCluster: hexSlice("#ffffff", "#cffafe", "#e9d5ff", "#e0f2fe"),
+		gifts:       hexSlice("#2dd4bf", "#c084fc", "#67e8f9", "#fbcfe8"),
+		giftRibbon:  hexRGB("#f0f9ff"),
+		halo:        hexSlice("#e0f2fe", "#a5f3fc", "#ddd6fe"),
+		star:        hexSlice("#ffffff", "#e0f2fe", "#a5f3fc"),
+		firefly:     hexRGB("#a5f3fc"),
+		ring:        hexRGB("#7dd3fc"),
+		mist:        hexRGB("#7dd3fc"),
+		bokeh:       hexSlice("#67e8f9", "#d8b4fe", "#e0f2fe", "#818cf8"),
+		widgetShade: hexRGB("#040a1d"), widgetShadeA: 0.50,
 		light: lightPalette{
 			leaves:      hexSlice("#0d9488", "#0891b2", "#0284c7", "#7c3aed", "#6366f1", "#0f766e"),
 			ribbon:      hexSlice("#7c3aed", "#0891b2", "#9333ea", "#0284c7"),
@@ -349,22 +351,22 @@ var themes = []themeConfig{
 		bgMid:        hexRGB("#221036"),
 		bgBot:        hexRGB("#080310"),
 		aurora1:      hexRGB("#f472b6"), aurora1A: 0.12,
-		aurora2:      hexRGB("#fde094"), aurora2A: 0.09,
-		aurora3:      hexRGB("#c084fc"), aurora3A: 0.08,
-		moon:         hexRGB("#fff2f6"),
-		leaves:       hexSlice("#fff1f2", "#fecdd3", "#fda4af", "#f9a8d4", "#e9d5ff", "#fef3c7"),
-		ribbon:       hexSlice("#ffffff", "#fffbeb", "#fde68a", "#fbcfe8"),
-		ornaments:    hexSlice("#ffffff", "#fde68a", "#f472b6", "#c4b5fd", "#fed7aa"),
-		snowCluster:  hexSlice("#ffffff", "#fff1f2", "#fbcfe8", "#fef3c7"),
-		gifts:        hexSlice("#f472b6", "#fde68a", "#c084fc", "#fda4af"),
-		giftRibbon:   hexRGB("#fffbeb"),
-		halo:         hexSlice("#fff1f2", "#fbcfe8", "#fde68a"),
-		star:         hexSlice("#ffffff", "#fffbeb", "#fbcfe8"),
-		firefly:      hexRGB("#fbcfe8"),
-		ring:         hexRGB("#fda4af"),
-		mist:         hexRGB("#fbcfe8"),
-		bokeh:        hexSlice("#fbcfe8", "#fde68a", "#e9d5ff", "#fda4af"),
-		widgetShade:  hexRGB("#120620"), widgetShadeA: 0.50,
+		aurora2: hexRGB("#fde094"), aurora2A: 0.09,
+		aurora3: hexRGB("#c084fc"), aurora3A: 0.08,
+		moon:        hexRGB("#fff2f6"),
+		leaves:      hexSlice("#fff1f2", "#fecdd3", "#fda4af", "#f9a8d4", "#e9d5ff", "#fef3c7"),
+		ribbon:      hexSlice("#ffffff", "#fffbeb", "#fde68a", "#fbcfe8"),
+		ornaments:   hexSlice("#ffffff", "#fde68a", "#f472b6", "#c4b5fd", "#fed7aa"),
+		snowCluster: hexSlice("#ffffff", "#fff1f2", "#fbcfe8", "#fef3c7"),
+		gifts:       hexSlice("#f472b6", "#fde68a", "#c084fc", "#fda4af"),
+		giftRibbon:  hexRGB("#fffbeb"),
+		halo:        hexSlice("#fff1f2", "#fbcfe8", "#fde68a"),
+		star:        hexSlice("#ffffff", "#fffbeb", "#fbcfe8"),
+		firefly:     hexRGB("#fbcfe8"),
+		ring:        hexRGB("#fda4af"),
+		mist:        hexRGB("#fbcfe8"),
+		bokeh:       hexSlice("#fbcfe8", "#fde68a", "#e9d5ff", "#fda4af"),
+		widgetShade: hexRGB("#120620"), widgetShadeA: 0.50,
 		light: lightPalette{
 			leaves:      hexSlice("#e11d48", "#db2777", "#be185d", "#f43f5e", "#9333ea", "#d97706"),
 			ribbon:      hexSlice("#d97706", "#e11d48", "#f59e0b", "#9333ea"),
@@ -387,22 +389,22 @@ var themes = []themeConfig{
 		bgMid:        hexRGB("#08242b"),
 		bgBot:        hexRGB("#02080b"),
 		aurora1:      hexRGB("#34d399"), aurora1A: 0.13,
-		aurora2:      hexRGB("#fbbf24"), aurora2A: 0.09,
-		aurora3:      hexRGB("#38bdf8"), aurora3A: 0.07,
-		moon:         hexRGB("#f2fff9"),
-		leaves:       hexSlice("#d1fae5", "#6ee7b7", "#34d399", "#10b981", "#fef3c7", "#a7f3d0"),
-		ribbon:       hexSlice("#ffffff", "#fef9c3", "#fde047", "#fbbf24"),
-		ornaments:    hexSlice("#fffbeb", "#fde047", "#fb7185", "#93c5fd", "#ffffff"),
-		snowCluster:  hexSlice("#ffffff", "#ecfdf5", "#d1fae5", "#fef9c3"),
-		gifts:        hexSlice("#34d399", "#fb7185", "#fbbf24", "#93c5fd"),
-		giftRibbon:   hexRGB("#fef9c3"),
-		halo:         hexSlice("#d1fae5", "#fef08a", "#a7f3d0"),
-		star:         hexSlice("#ffffff", "#fef9c3", "#fde047"),
-		firefly:      hexRGB("#fef08a"),
-		ring:         hexRGB("#6ee7b7"),
-		mist:         hexRGB("#6ee7b7"),
-		bokeh:        hexSlice("#6ee7b7", "#fde047", "#a7f3d0", "#fda4af"),
-		widgetShade:  hexRGB("#041218"), widgetShadeA: 0.50,
+		aurora2: hexRGB("#fbbf24"), aurora2A: 0.09,
+		aurora3: hexRGB("#38bdf8"), aurora3A: 0.07,
+		moon:        hexRGB("#f2fff9"),
+		leaves:      hexSlice("#d1fae5", "#6ee7b7", "#34d399", "#10b981", "#fef3c7", "#a7f3d0"),
+		ribbon:      hexSlice("#ffffff", "#fef9c3", "#fde047", "#fbbf24"),
+		ornaments:   hexSlice("#fffbeb", "#fde047", "#fb7185", "#93c5fd", "#ffffff"),
+		snowCluster: hexSlice("#ffffff", "#ecfdf5", "#d1fae5", "#fef9c3"),
+		gifts:       hexSlice("#34d399", "#fb7185", "#fbbf24", "#93c5fd"),
+		giftRibbon:  hexRGB("#fef9c3"),
+		halo:        hexSlice("#d1fae5", "#fef08a", "#a7f3d0"),
+		star:        hexSlice("#ffffff", "#fef9c3", "#fde047"),
+		firefly:     hexRGB("#fef08a"),
+		ring:        hexRGB("#6ee7b7"),
+		mist:        hexRGB("#6ee7b7"),
+		bokeh:       hexSlice("#6ee7b7", "#fde047", "#a7f3d0", "#fda4af"),
+		widgetShade: hexRGB("#041218"), widgetShadeA: 0.50,
 		light: lightPalette{
 			leaves:      hexSlice("#065f46", "#047857", "#059669", "#15803d", "#0f766e", "#16a34a"),
 			ribbon:      hexSlice("#d97706", "#f59e0b", "#ca8a04", "#b45309"),
@@ -438,19 +440,19 @@ type treeParticle struct {
 	ribbonT      float64
 	giftColorIdx int
 
-	tx, ty, tz float64
-	sx, sy, sz float64
-	x, y, z    float64
+	tx, ty, tz  float64
+	sx, sy, sz  float64
+	x, y, z     float64
 	hNorm       float64
 	size        float64
 	color       rgb3
 	fromColor   rgb3
 	targetColor rgb3
 	phase       float64
-	twinkle    float64
-	flare      bool
-	reflect    bool
-	ease       float64
+	twinkle     float64
+	flare       bool
+	reflect     bool
+	ease        float64
 
 	targetS     float64
 	stairOffA   float64
@@ -563,17 +565,19 @@ type treeScene struct {
 	themeBlend       float64
 	themeWaveOriginY float64
 	rotSpeed         float64
-	snowCount     float64
-	paused        bool
-	scattered     bool
-	gatherNebula  bool
-	clickThrough  bool
-	lightBgBoost  bool
-	widgetHovered bool
+	snowCount        float64
+	paused           bool
+	scattered        bool
+	gatherNebula     bool
+	galaxyBlend      float64
+	clickThrough     bool
+	lightBgBoost     bool
+	widgetHovered    bool
 
 	hoverGlow        float64
 	clickTopperPulse float64
 	lastMusicSeq     uint64
+	ribbonPhase      float64
 	musicPulse       float64
 	musicGlow        float64
 	musicPitch       float64
@@ -581,38 +585,39 @@ type treeScene struct {
 	musicWaves       []musicWave
 	widgetVivid      float32
 
-	time         float64
-	assembleTime float64
-	rotY         float64
-	tiltX        float64
-	targetTiltX  float64
-	zoom        float64
-	targetZoom  float64
-	zoomMin     float64
-	zoomMax     float64
-	defaultZoom float64
-	sleigh      reindeerSleighState
-	starFlashed bool
+	time            float64
+	assembleTime    float64
+	assemblePending bool
+	rotY            float64
+	tiltX           float64
+	targetTiltX     float64
+	zoom            float64
+	targetZoom      float64
+	zoomMin         float64
+	zoomMax         float64
+	defaultZoom     float64
+	sleigh          reindeerSleighState
+	starFlashed     bool
 
-	dragging        bool
-	gesturing       bool
-	gesturePts      []gesturePt
-	downX, downY    float32
-	lastX, lastY    float32
-	dragVelY        float64
-	dragVelX        float64
-	budgetScale     float64
-	activeBudget    float64
-	ecoLevel        float64
-	lastInteractAt  time.Time
-	lastFrameAt     time.Time
-	lastLimitToast  time.Time
-	lastZoomSyncAt  time.Time
-	zoomDirty       bool
+	dragging       bool
+	gesturing      bool
+	gesturePts     []gesturePt
+	downX, downY   float32
+	lastX, lastY   float32
+	dragVelY       float64
+	dragVelX       float64
+	budgetScale    float64
+	activeBudget   float64
+	ecoLevel       float64
+	lastInteractAt time.Time
+	lastFrameAt    time.Time
+	lastLimitToast time.Time
+	lastZoomSyncAt time.Time
+	zoomDirty      bool
 
-	frames     int
-	lastFpsAt  time.Time
-	fpsLabel   string
+	frames    int
+	lastFpsAt time.Time
+	fpsLabel  string
 
 	treeParticles  []treeParticle
 	haloParticles  []haloParticle
@@ -675,12 +680,12 @@ func newTreeScene(isWidget bool, initialTheme int, initialZoom float64, lightBgB
 	initVis := visualsFromTheme(&themes[initialTheme], isWidget && lightBgBoost)
 	now := time.Now()
 	s := &treeScene{
-		isWidget:       isWidget,
-		audio:          se,
-		width:          1200,
-		height:         780,
-		themeIdx:       initialTheme,
-		curVis:         initVis,
+		isWidget:         isWidget,
+		audio:            se,
+		width:            1200,
+		height:           780,
+		themeIdx:         initialTheme,
+		curVis:           initVis,
 		fromVis:          initVis,
 		toVis:            initVis,
 		themeBlend:       1.0,
@@ -767,12 +772,15 @@ func (s *treeScene) ensureSize(w, h float64) {
 	s.initBackground()
 	s.initSnow()
 	if math.Abs(s.budgetScale-s.activeBudget) >= 0.16 {
-		s.createTree(false)
-		s.assembleTime = stairClimbDur + 1.0
-		for i := range s.treeParticles {
-			p := &s.treeParticles[i]
-			p.x, p.y, p.z = p.tx, p.ty, p.tz
-			p.visAlpha = 1
+		// A density change must not skip the intro or retrigger the star chord.
+		elapsed, scattered, flashed := s.assembleTime, s.scattered, s.starFlashed
+		s.createTree(s.assemblePending)
+		s.assembleTime, s.scattered, s.starFlashed = elapsed, scattered, flashed
+		if scattered {
+			for i := range s.treeParticles {
+				p := &s.treeParticles[i]
+				p.x, p.y, p.z = p.sx, p.sy, p.sz
+			}
 		}
 	}
 }
@@ -783,15 +791,15 @@ func (s *treeScene) initBackground() {
 	if s.isWidget {
 		return
 	}
-	starCount := int(math.Round(180 * clampFloat(s.budgetScale, 0.65, 1.0)))
+	starCount := int(math.Round(430 * clampFloat(s.budgetScale, 0.65, 1.0)))
 	for i := 0; i < starCount; i++ {
 		s.bgStars = append(s.bgStars, bgStar{
 			x:     randRange(0, s.width),
 			y:     randRange(0, s.height*0.78),
-			r:     randRange(0.7, 2.3),
+			r:     randRange(0.45, 1.45),
 			phase: randRange(0, math.Pi*2),
 			speed: randRange(0.7, 2.5),
-			flare: rand.Float64() < 0.08,
+			flare: rand.Float64() < 0.045,
 		})
 	}
 	bCols := s.theme().bokeh
@@ -804,7 +812,7 @@ func (s *treeScene) initBackground() {
 			r:           randRange(26, 92),
 			vx:          randRange(-0.16, 0.16),
 			vy:          randRange(-0.24, -0.04),
-			alpha:       randRange(0.05, 0.12),
+			alpha:       randRange(0.016, 0.045),
 			phase:       randRange(0, math.Pi*2),
 			color:       col,
 			fromColor:   col,
@@ -862,7 +870,7 @@ func (s *treeScene) createTree(withSound bool) {
 	bScale := s.activeBudget
 
 	// 1. 树叶星尘主层
-	leafBase := 2250.0
+	leafBase := 3700.0
 	if s.isWidget {
 		leafBase = 1520.0
 	}
@@ -871,7 +879,7 @@ func (s *treeScene) createTree(withSound bool) {
 		hNorm := math.Pow(rand.Float64(), 0.82)
 		yBase := topY + hNorm*(botY-topY)
 		tierPhase := math.Mod(hNorm*8.0, 1.0)
-		tierProfile := 0.72 + 0.34*math.Pow(tierPhase, 0.65)
+		tierProfile := 0.56 + 0.51*math.Pow(tierPhase, 0.65)
 		maxR := hNorm * baseR * tierProfile
 		radial := math.Pow(rand.Float64(), 0.34)
 		r := maxR * radial
@@ -906,16 +914,18 @@ func (s *treeScene) createTree(withSound bool) {
 	for strand := 0; strand < 3; strand++ {
 		for i := 0; i < perStrand; i++ {
 			hNorm := float64(i) / float64(max(1, perStrand-1))
-			angle := hNorm*math.Pi*2*4.6 + float64(strand)*math.Pi*2/3.0
-			r := (hNorm*baseR*1.07 + 8.0) + math.Sin(hNorm*18.0)*4.0
-			y := topY + 8.0 + hNorm*(botY-topY-6.0)
-			jitter := randRange(-2.8, 2.8)
+			// Three interwoven strands follow the same helix.
+			braid := hNorm*math.Pi*12 + float64(strand)*math.Pi*2/3
+			angle := hNorm*math.Pi*2*4.15 + 0.06*math.Sin(braid)
+			r := (hNorm*baseR*1.10 + 9.0) + math.Sin(braid)*7.0
+			y := topY + 8.0 + hNorm*(botY-topY-6.0) + math.Cos(braid)*(4+7*hNorm)
+			jitter := randRange(-0.6, 0.6)
 			s.treeParticles = append(s.treeParticles, treeParticle{
 				kind:    kindRibbon,
 				strand:  strand,
 				ribbonT: 1.0 - hNorm,
 				tx:      math.Cos(angle)*r + jitter,
-				ty:      y + randRange(-2.0, 2.0),
+				ty:      y,
 				tz:      math.Sin(angle)*r + jitter,
 				hNorm:   hNorm,
 				size:    randRange(4.8, 8.8),
@@ -956,7 +966,7 @@ func (s *treeScene) createTree(withSound bool) {
 	}
 
 	// 4. 外层轻盈雪花星簇
-	clBase := 78.0
+	clBase := 42.0
 	if s.isWidget {
 		clBase = 48.0
 	}
@@ -1110,8 +1120,8 @@ func (s *treeScene) createTree(withSound bool) {
 			sz = randRange(4.4, 6.0)
 		}
 		s.treeParticles = append(s.treeParticles, treeParticle{
-			kind:    kindStar,
-			tx:      tx, ty: ty, tz: tz,
+			kind: kindStar,
+			tx:   tx, ty: ty, tz: tz,
 			size:    sz,
 			color:   pickRGB(t.star),
 			phase:   randRange(0, math.Pi*2),
@@ -1419,6 +1429,11 @@ func (s *treeScene) prevTheme(notify bool) {
 	s.setTheme((s.themeIdx-1+len(themes))%len(themes), notify)
 }
 
+func (p *treeParticle) climbProgress(start, u float64) float64 {
+	travel := u - (0.50+0.48*math.Sin(p.phase))*u*(1-u)
+	return start + (p.targetS-start)*travel
+}
+
 func getStairPos(prog, offsetA, offsetR, offsetY float64) (float64, float64, float64) {
 	clamped := clampFloat(prog, 0, 1)
 	ang := clamped*stairTurns*math.Pi*2 + offsetA
@@ -1462,11 +1477,18 @@ func (s *treeScene) prepareSpiralGather(fromCurrent, withSound bool) {
 			p.fx, p.fy, p.fz = 0, 0, 0
 			p.fvx, p.fvy, p.fvz = 0, 0, 0
 			p.visAlpha = 0
-			sa := randRange(0, math.Pi*2)
-			sr := randRange(320, 820)
-			p.sx = math.Cos(sa) * sr
-			p.sz = math.Sin(sa) * sr
-			p.sy = randRange(-420, 420)
+			// A thin spiral disk with a diffuse outer population and a denser core.
+			u := rand.Float64()
+			arm := float64(i%3) * 2 * math.Pi / 3
+			angle := arm + 6.2*math.Sqrt(u) + rand.NormFloat64()*0.14
+			thickness := 12.0 + 19.0*(1-u)
+			if i%7 == 0 {
+				angle = randRange(0, math.Pi*2)
+				thickness *= 3
+			}
+			radius := 470*u + rand.NormFloat64()*10
+			p.sx, p.sz = math.Cos(angle)*radius, math.Sin(angle)*radius
+			p.sy = rand.NormFloat64() * thickness
 		} else {
 			p.gStartX, p.gStartY, p.gStartZ = p.x+p.fx, p.y+p.fy, p.z+p.fz
 			p.fx, p.fy, p.fz = 0, 0, 0
@@ -1475,9 +1497,8 @@ func (s *treeScene) prepareSpiralGather(fromCurrent, withSound bool) {
 		}
 	}
 
-	if withSound && s.audio != nil {
-		s.audio.PlayAssemble(s.isWidget)
-	}
+	// Wait for the first visible frame so window setup cannot consume the intro.
+	s.assemblePending = withSound
 }
 
 func (s *treeScene) replay(fromCurrent bool) {
@@ -1765,8 +1786,8 @@ func (s *treeScene) handlePointer(ev ui.InputEvent) bool {
 				sp = spriteFlare
 			}
 			s.wandTrail = append(s.wandTrail, wandDust{
-				x: float64(ev.X) + randRange(-4, 4),
-				y: float64(ev.Y) + randRange(-4, 4),
+				x:  float64(ev.X) + randRange(-4, 4),
+				y:  float64(ev.Y) + randRange(-4, 4),
 				vx: randRange(-0.35, 0.35), vy: randRange(-0.65, 0.18),
 				size: randRange(4.5, 11), alpha: 0.76,
 				color: pickRGB(s.theme().ribbon), sprite: sp,
@@ -1854,15 +1875,43 @@ func (s *treeScene) pushQuad(cx, cy, halfW, halfH float32, col rgb3, alpha, kind
 	s.instData = append(s.instData, col.r, col.g, col.b, alpha, kind, rot, mode, s.widgetVivid)
 }
 
+// Ribbon particles are contiguous in creation order even after renderIdx is depth sorted.
+func (s *treeScene) pushRibbonThread(idx int, color rgb3, opacity float64) {
+	if idx == 0 {
+		return
+	}
+	p, prev := &s.treeParticles[idx], &s.treeParticles[idx-1]
+	if prev.kind != kindRibbon || prev.strand != p.strand || !prev.hasPrevProj ||
+		p.flightSpeed >= 0.05 || prev.flightSpeed >= 0.05 {
+		return
+	}
+	dx, dy := p.psx-prev.psx, p.psy-prev.psy
+	length := math.Hypot(dx, dy)
+	if length <= 0.4 || length >= 52*p.pscale {
+		return
+	}
+	// The shader uses five pixels beyond each end for the soft edge.
+	r := float32(length*0.5 + 5)
+	a := min(1.0, opacity*min(p.visAlpha, prev.visAlpha))
+	s.pushQuad(float32((p.psx+prev.psx)*0.5), float32((p.psy+prev.psy)*0.5),
+		r, r, color, float32(a), spriteThread, float32(-math.Atan2(dy, dx)), blendAdditive)
+}
+
 func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	s.ensureSize(float64(r.W), float64(r.H))
 
 	now := p.Now()
 	dt := 0.016
 	if !s.lastFrameAt.IsZero() {
-		dt = clampFloat(now.Sub(s.lastFrameAt).Seconds(), 0.004, 0.05)
+		dt = max(0.0, now.Sub(s.lastFrameAt).Seconds())
 	}
 	s.lastFrameAt = now
+	// Keep the assembly on the soundtrack timeline even if a GPU frame stalls.
+	assemblyDT := dt
+	dt = clampFloat(dt, 0.004, 0.05)
+	if s.paused {
+		s.lastFrameAt = time.Time{}
+	}
 
 	// 持久化滚轮缩放（防抖 280ms）
 	if s.zoomDirty && time.Since(s.lastZoomSyncAt) > 280*time.Millisecond {
@@ -1904,7 +1953,20 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	if !s.paused {
 		frameScale := dt * 60.0
 		s.time += dt
-		s.assembleTime += dt
+		s.ribbonPhase = math.Mod(s.ribbonPhase+dt*0.26*max(0.45, s.rotSpeed)*(1+s.musicPulse*0.75), 1)
+		if s.assemblePending && !s.scattered {
+			s.assemblePending = false
+			assemblyDT = 0
+			if s.audio != nil {
+				s.audio.PlayAssemble(s.isWidget)
+			}
+		}
+		s.assembleTime += assemblyDT
+		if s.scattered {
+			s.galaxyBlend = min(1.0, s.galaxyBlend+dt*0.85)
+		} else {
+			s.galaxyBlend = max(0.0, s.galaxyBlend-dt*0.75)
+		}
 
 		// 帧率无关的惯性角速度阻尼与俯仰角弹性回弹
 		if !s.dragging {
@@ -2004,7 +2066,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	s.updateCameraGesture(dt, ox, oy, w, h)
 
 	cx := ox + w*0.5
-	cy := oy + h*0.49
+	cy := oy + h*0.48
 	fov := min(w, h) * 1.04
 	glowMode := blendAdditive
 	s.widgetVivid = 0
@@ -2069,11 +2131,11 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		for i := 0; i < len(s.bgStars); i += starStep {
 			st := &s.bgStars[i]
 			a := 0.20 + 0.65*(0.5+0.5*math.Sin(s.time*st.speed+st.phase))
-			sz := st.r * 2.2
+			sz := st.r * 1.65
 			sp := spriteGlow
 			col := starRGB
 			if st.flare {
-				sz = st.r * 5.2
+				sz = st.r * 6.0
 				sp = spriteFlare
 				col = whiteRGB
 			}
@@ -2143,7 +2205,17 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	}
 
 	cosY, sinY := math.Cos(s.rotY), math.Sin(s.rotY)
-	cosX, sinX := math.Cos(s.tiltX), math.Sin(s.tiltX)
+	galaxy := smoothStep01(s.galaxyBlend)
+	tilt := s.tiltX + galaxy*0.56
+	cosX, sinX := math.Cos(tilt), math.Sin(tilt)
+	if galaxy > 0 {
+		// Let the core bloom as the arms open, then dissolve on the return flight.
+		radius := float32(fov * s.zoom * 0.48)
+		a := float32(galaxy * (1 + 0.34*s.musicPulse))
+		s.pushQuad(float32(cx), float32(cy), radius, radius*0.68, vis.aurora2, a*0.55, spriteSoftDisc, 0, glowMode)
+		s.pushQuad(float32(cx), float32(cy), radius*0.42, radius*0.32, vis.ring, a*0.63, spriteSoftDisc, 0, glowMode)
+		s.pushQuad(float32(cx), float32(cy), radius*0.56, radius*0.06, vis.star[1], a*0.67, spriteAnamorphic, 0, glowMode)
+	}
 
 	// 树身核心辉光 + 底座三层全息星环 + 八音盒光波 + 礼盒接地柔光
 	if !s.scattered {
@@ -2185,7 +2257,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			}
 			if sx, sy, sc, _, _, ok := s.project(0, l.y, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
 				rad := float32(l.r * sc * breathe)
-				s.pushQuad(float32(sx), float32(sy), rad, rad, vis.ring, float32(l.a*wBoost*beatBoost*(1-eco*0.18)), spriteSoftDisc, 0, glowMode)
+				s.pushQuad(float32(sx), float32(sy), rad, rad, vis.mist, float32(l.a*wBoost*beatBoost*(1-eco*0.18)), spriteSoftDisc, 0, glowMode)
 				s.pushQuad(float32(sx), float32(sy), rad*1.12, rad*1.12, vis.mist, float32(l.a*0.44*beatBoost*(1-eco*0.25)), spriteSoftDisc, 0, glowMode)
 			}
 		}
@@ -2215,8 +2287,8 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				mFade := 1.0 - smoothStep01((s.assembleTime-(stairClimbDur-0.4))/1.5)
 				if mFade > 0.01 {
 					mRad := float32(265 * sc * (0.92 + 0.08*mFade))
-					s.pushQuad(float32(sx), float32(sy), mRad, mRad*float32(perspY), vis.star[1], float32(0.46*mFade), spriteMandala, float32(s.time*0.55), glowMode)
-					s.pushQuad(float32(sx), float32(sy), mRad*0.68, mRad*0.68*float32(perspY), vis.ring, float32(0.38*mFade), spriteMandala, float32(-s.time*0.90), glowMode)
+					s.pushQuad(float32(sx), float32(sy), mRad, mRad*float32(perspY), vis.star[1], float32(0.30*mFade), spriteMandala, float32(s.time*0.55), glowMode)
+					s.pushQuad(float32(sx), float32(sy), mRad*0.68, mRad*0.68*float32(perspY), vis.ring, float32(0.25*mFade), spriteMandala, float32(-s.time*0.90), glowMode)
 				}
 			}
 
@@ -2347,7 +2419,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		if s.scattered {
 			p.visAlpha = 1
 			if !s.paused {
-				orbit := 0.0045 * frameScale
+				orbit := -0.002 * frameScale * s.rotSpeed
 				cosO, sinO := math.Cos(orbit), math.Sin(orbit)
 				p.sx, p.sz = p.sx*cosO-p.sz*sinO, p.sx*sinO+p.sz*cosO
 				dx, dy, dz := p.sx-p.x, p.sy-p.y, p.sz-p.z
@@ -2366,7 +2438,9 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				continue
 			} else if waveS < p.targetS {
 				climbU := (waveS - sStart) / max(0.001, p.targetS-sStart)
-				curS := sStart + (p.targetS-sStart)*climbU
+				// Stagger progress along the helix. Equal progress collapses every
+				// airborne particle into one overexposed point at the wave front.
+				curS := p.climbProgress(sStart, climbU)
 				p.x, p.y, p.z = getStairPos(curS, p.stairOffA, p.stairOffR, p.stairOffY)
 				p.visAlpha = min(1.0, climbU*4.5)
 				p.flightSpeed = 1
@@ -2397,9 +2471,11 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				}
 				p.x, p.y, p.z = p.gStartX, p.gStartY, p.gStartZ
 			} else if waveS < p.targetS {
-				joinU := min(1.0, (waveS-sPull)/max(0.06, sJoin-sPull+0.14))
+				joinDuration := min(p.targetS-sPull, sJoin-sPull+0.14)
+				joinU := min(1.0, (waveS-sPull)/max(0.001, joinDuration))
 				eJoin := 1.0 - math.Pow(1.0-joinU, 2.5)
-				curS := min(p.targetS, max(sJoin, waveS))
+				climbU := clampFloat((waveS-sJoin)/max(0.001, p.targetS-sJoin), 0, 1)
+				curS := p.climbProgress(sJoin, climbU)
 				stx, sty, stz := getStairPos(curS, p.stairOffA, p.stairOffR, p.stairOffY)
 				p.x = p.gStartX + (stx-p.gStartX)*eJoin
 				p.y = p.gStartY + (sty-p.gStartY)*eJoin
@@ -2431,7 +2507,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 		drift := driftBase * (1.0 - p.flightSpeed)
 		if s.scattered {
-			drift = 15.0
+			drift = 7.0
 		}
 		// 施加连续手掌张开度微膨胀 + 3D 弹簧物理力场偏移
 		radMul := 1.0
@@ -2481,7 +2557,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	for _, idx := range s.reflectIdx {
 		p := &s.treeParticles[idx]
 		sz := float32(p.size * p.rscale * 1.25)
-		s.pushQuad(float32(p.rsx), float32(p.rsy), sz, sz*0.52, p.color, float32(0.18*min(1.0, p.rscale)), spriteBokeh, 0, blendAdditive)
+		s.pushQuad(float32(p.rsx), float32(p.rsy), sz*1.85, sz*0.22, p.color, float32(0.22*min(1.0, p.rscale)*p.visAlpha), spriteGlow, 0, blendAdditive)
 	}
 
 	// 螺旋拖尾星尘
@@ -2512,7 +2588,6 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	})
 
 	breathWaveY := 1.0 - math.Mod(s.time*0.24, 1.4)
-	flowSpeed := 0.34 * max(0.45, s.rotSpeed) * (1.0 + s.musicPulse*0.55)
 	noteBandY := 0.88 - s.musicPitch*0.72
 
 	for _, idx := range s.renderIdx {
@@ -2558,7 +2633,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		ribbonHeadFlare := false
 		if p.kind == kindRibbon {
 			maxPulse := 0.0
-			basePhase := math.Mod(s.time*flowSpeed+float64(p.strand)*0.3333, 1.0)
+			basePhase := math.Mod(s.ribbonPhase+float64(p.strand)*0.3333, 1.0)
 			for k := 0; k < 2; k++ {
 				head := math.Mod(basePhase+float64(k)*0.5, 1.0)
 				behind := math.Mod(head-p.ribbonT+1.0, 1.0)
@@ -2622,7 +2697,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		case kindStar:
 			baseAlpha = 0.50
 		case kindSnowCluster:
-			baseAlpha = 0.78
+			baseAlpha = 0.50
 		case kindGift:
 			baseAlpha = 0.78
 		case kindGiftRibbon:
@@ -2652,12 +2727,34 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				col = whiteRGB
 			}
 		}
+		if !s.scattered && p.flightSpeed > 0 {
+			sz *= 1 - 0.38*p.flightSpeed
+			a *= 1 - 0.78*p.flightSpeed
+		}
+		if galaxy > 0 {
+			dist := min(1.0, math.Hypot(p.x, p.z)/540)
+			tint := lerpRGB(vis.ring, vis.aurora1, float32(smoothStep01(dist*1.6)))
+			col = lerpRGB(col, tint, float32(0.72*galaxy))
+			sz *= 1 - galaxy*0.26
+			a *= 1 - galaxy*0.18
+		}
+		if !s.isWidget && !s.scattered && p.kind == kindRibbon {
+			// Fade the far side behind the canopy. Only join settled neighbours.
+			front := smoothStep01(0.5 - depthNorm*2)
+			a *= 0.22 + front*0.78
+			s.pushRibbonThread(idx, vis.ring, (0.22+front*0.54)*ribbonAlpha*tipDamp)
+		}
 		s.pushQuad(float32(p.psx), float32(p.psy), float32(sz), float32(sz), col, float32(a), sp, rot, glowMode)
 		// 高速飞行/爆散/拨动粒子：沿运动方向拉出电影级彗星光丝拖尾（Motion Streaks）
 		if eco < 0.65 && p.screenSpeed > 3.1 && p.visAlpha > 0.25 {
 			forceActive := math.Abs(p.fvx)+math.Abs(p.fvy)+math.Abs(p.fvz) > 22.0
-			if p.flightSpeed > 0.14 || forceActive || (s.scattered && p.screenSpeed > 4.2) {
+			// The helix is dense enough that a subset of trails still reads as one stream.
+			trailing := p.flightSpeed > 0.14 && (s.scattered || idx%5 == 0)
+			if trailing || forceActive || (s.scattered && p.screenSpeed > 4.2) {
 				streakR := clampFloat(p.screenSpeed*1.75, sz*1.85, 52.0)
+				if !s.scattered && !forceActive {
+					streakR = min(streakR, 20)
+				}
 				trailAlpha := min(0.88, a*clampFloat((p.screenSpeed-2.6)/11.0, 0.22, 0.85))
 				tx := p.psx - math.Cos(p.screenAngle)*streakR*0.38
 				ty := p.psy - math.Sin(p.screenAngle)*streakR*0.38
@@ -2697,16 +2794,21 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	if !s.scattered && s.assembleTime > stairClimbDur-0.15 {
 		if sx, sy, sc, _, _, ok := s.project(0, topY-22, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
 			// 螺旋盘旋复原高潮：主星点亮瞬间绽放金色法阵冲击波与星尘礼花
-			if !s.isWidget && !s.starFlashed && s.assembleTime >= stairClimbDur-0.04 {
+			if !s.isWidget && !s.starFlashed && s.assembleTime >= starIgnition {
 				s.starFlashed = true
 				s.clickTopperPulse = 1.30
 				s.spawnShockWave(sx, sy, 22, min(w, h)*0.40, 540, 0.88, 0.95, vis.star[1])
 				s.spawnSoftBloom(sx-ox, sy-oy)
 			}
-			fadeIn := min(1.0, (s.assembleTime-(stairClimbDur-0.15))*1.1)
+			fadeIn := smoothStep01((s.assembleTime - (stairClimbDur - 0.15)) / 0.16)
 			liveEnergy := s.musicPulse*0.32 + s.hoverGlow*0.18 + s.clickTopperPulse*0.28
 			pulse := 1.0 + math.Sin(s.time*2.4)*0.10 + liveEnergy
 			haloSz := float32(48 * sc * pulse)
+			if !s.isWidget {
+				bloom := haloSz * 2.7
+				s.pushQuad(float32(sx), float32(sy), bloom, bloom, vis.ring, float32(0.47*fadeIn), spriteSoftDisc, 0, glowMode)
+				s.pushQuad(float32(sx), float32(sy), haloSz*0.34, haloSz*1.7, vis.star[2], float32(0.86*fadeIn), spriteFlare, 0, glowMode)
+			}
 
 			// 1) 柔和焦外光环衬底
 			s.pushQuad(float32(sx), float32(sy), haloSz*0.74, haloSz*0.74, vis.star[2], float32(min(0.45, (0.20+liveEnergy*0.16)*fadeIn)), spriteBokeh, 0, glowMode)
@@ -2785,6 +2887,9 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		sz := float32(sn.r * 2.1)
 		rot := float32(0)
 		snAlpha := sn.alpha
+		if !s.isWidget {
+			snAlpha *= 0.66
+		}
 		if s.useLightPalette() {
 			col = hexRGB("#38bdf8")
 			snAlpha *= 0.62
