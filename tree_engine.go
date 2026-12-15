@@ -569,7 +569,6 @@ type treeScene struct {
 	paused           bool
 	scattered        bool
 	gatherNebula     bool
-	galaxyBlend      float64
 	clickThrough     bool
 	lightBgBoost     bool
 	widgetHovered    bool
@@ -1477,18 +1476,11 @@ func (s *treeScene) prepareSpiralGather(fromCurrent, withSound bool) {
 			p.fx, p.fy, p.fz = 0, 0, 0
 			p.fvx, p.fvy, p.fvz = 0, 0, 0
 			p.visAlpha = 0
-			// A thin spiral disk with a diffuse outer population and a denser core.
-			u := rand.Float64()
-			arm := float64(i%3) * 2 * math.Pi / 3
-			angle := arm + 6.2*math.Sqrt(u) + rand.NormFloat64()*0.14
-			thickness := 12.0 + 19.0*(1-u)
-			if i%7 == 0 {
-				angle = randRange(0, math.Pi*2)
-				thickness *= 3
-			}
-			radius := 470*u + rand.NormFloat64()*10
-			p.sx, p.sz = math.Cos(angle)*radius, math.Sin(angle)*radius
-			p.sy = rand.NormFloat64() * thickness
+			sa := randRange(0, math.Pi*2)
+			sr := randRange(320, 820)
+			p.sx = math.Cos(sa) * sr
+			p.sz = math.Sin(sa) * sr
+			p.sy = randRange(-420, 420)
 		} else {
 			p.gStartX, p.gStartY, p.gStartZ = p.x+p.fx, p.y+p.fy, p.z+p.fz
 			p.fx, p.fy, p.fz = 0, 0, 0
@@ -1962,11 +1954,6 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			}
 		}
 		s.assembleTime += assemblyDT
-		if s.scattered {
-			s.galaxyBlend = min(1.0, s.galaxyBlend+dt*0.85)
-		} else {
-			s.galaxyBlend = max(0.0, s.galaxyBlend-dt*0.75)
-		}
 
 		// 帧率无关的惯性角速度阻尼与俯仰角弹性回弹
 		if !s.dragging {
@@ -2205,17 +2192,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	}
 
 	cosY, sinY := math.Cos(s.rotY), math.Sin(s.rotY)
-	galaxy := smoothStep01(s.galaxyBlend)
-	tilt := s.tiltX + galaxy*0.56
-	cosX, sinX := math.Cos(tilt), math.Sin(tilt)
-	if galaxy > 0 {
-		// Let the core bloom as the arms open, then dissolve on the return flight.
-		radius := float32(fov * s.zoom * 0.48)
-		a := float32(galaxy * (1 + 0.34*s.musicPulse))
-		s.pushQuad(float32(cx), float32(cy), radius, radius*0.68, vis.aurora2, a*0.55, spriteSoftDisc, 0, glowMode)
-		s.pushQuad(float32(cx), float32(cy), radius*0.42, radius*0.32, vis.ring, a*0.63, spriteSoftDisc, 0, glowMode)
-		s.pushQuad(float32(cx), float32(cy), radius*0.56, radius*0.06, vis.star[1], a*0.67, spriteAnamorphic, 0, glowMode)
-	}
+	cosX, sinX := math.Cos(s.tiltX), math.Sin(s.tiltX)
 
 	// 树身核心辉光 + 底座三层全息星环 + 八音盒光波 + 礼盒接地柔光
 	if !s.scattered {
@@ -2419,7 +2396,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		if s.scattered {
 			p.visAlpha = 1
 			if !s.paused {
-				orbit := -0.002 * frameScale * s.rotSpeed
+				orbit := 0.0045 * frameScale
 				cosO, sinO := math.Cos(orbit), math.Sin(orbit)
 				p.sx, p.sz = p.sx*cosO-p.sz*sinO, p.sx*sinO+p.sz*cosO
 				dx, dy, dz := p.sx-p.x, p.sy-p.y, p.sz-p.z
@@ -2507,7 +2484,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 		drift := driftBase * (1.0 - p.flightSpeed)
 		if s.scattered {
-			drift = 7.0
+			drift = 15.0
 		}
 		// 施加连续手掌张开度微膨胀 + 3D 弹簧物理力场偏移
 		radMul := 1.0
@@ -2730,13 +2707,6 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		if !s.scattered && p.flightSpeed > 0 {
 			sz *= 1 - 0.38*p.flightSpeed
 			a *= 1 - 0.78*p.flightSpeed
-		}
-		if galaxy > 0 {
-			dist := min(1.0, math.Hypot(p.x, p.z)/540)
-			tint := lerpRGB(vis.ring, vis.aurora1, float32(smoothStep01(dist*1.6)))
-			col = lerpRGB(col, tint, float32(0.72*galaxy))
-			sz *= 1 - galaxy*0.26
-			a *= 1 - galaxy*0.18
 		}
 		if !s.isWidget && !s.scattered && p.kind == kindRibbon {
 			// Fade the far side behind the canopy. Only join settled neighbours.

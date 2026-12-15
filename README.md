@@ -9,7 +9,7 @@ A lightweight, cross-platform **pure Go native GPU** 3D particle Christmas tree 
   - 8-tier stardust pine canopy, 3-strand traveling fiber-optic ribbon light flow, gem ornaments, outer 6-fold crystalline snowflake clusters, 3D particle gift boxes with ribbon bows, triple holographic base rings, and Bethlehem star topper.
   - Near / mid / far depth-of-field sizing, brightness, and twinkle frequency separation.
   - 5 dream themes (`流金梦境`, `午夜蓝星`, `极光幻境`, `玫瑰星海`, `月光森境`), aurora curtains, snowy peaks and moonlight reflected on a frozen lake.
-  - Hold the right mouse button and swipe up to scatter the tree into a three-armed spiral galaxy. Swipe down to bring it back.
+  - Hold the right mouse button and swipe up to scatter the tree into a field of drifting particles. Swipe down to bring it back.
 - **Pure Go Synthesized Audio**:
   - Three-stage particle-to-tree spiral assembly sound effect (rising stardust vortex + accelerating Lydian harp arpeggio + crystalline star chime chord).
   - Stereo panning follows the spiral. The star lights up on the bass and bell chord. Music box notes light up the canopy by pitch.
