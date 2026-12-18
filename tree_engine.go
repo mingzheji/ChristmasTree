@@ -3118,7 +3118,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		} else if isSoftBokeh {
 			sp = spriteBokeh
 		}
-		if !s.scattered {
+		if !s.scattered && (gf.shatter > 0 || p.needle || p.hero) {
 			grain := math.Mod(p.phase*7.3, 1)
 			tumble := float32(p.phase*3 + s.time*(0.6+2.0*grain))
 			switch {
