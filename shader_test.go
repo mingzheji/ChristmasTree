@@ -526,28 +526,39 @@ func TestStageGoesDarkThenLightsUpFromTheStar(t *testing.T) {
 
 func TestGatherCameraIsContinuousAndSettles(t *testing.T) {
 	scene := newTreeScene(false, 0, 0, false, nil)
-	prevZoom, prevSpin := 1.0, 1.0
+	if open := scene.gatherCamera(); open.zoom < 1.8 || open.lookY < 100 || open.tilt > -0.1 {
+		t.Fatalf("the intro should open low and close to the base, got %+v", open)
+	}
+	prev := scene.gatherCamera()
 	for step := 0; step <= int(12/0.005); step++ {
 		scene.assembleTime = float64(step) * 0.005
-		zoom, spin := scene.gatherCamera()
-		if zoom < 0.93 || zoom > 1.04 || spin < 0.05 || spin > 2.6 {
-			t.Fatalf("camera leaves its envelope at %.3fs: zoom %v, spin %v", scene.assembleTime, zoom, spin)
+		cam := scene.gatherCamera()
+		if cam.zoom < 0.8 || cam.zoom > 2.3 || cam.lookY < -60 || cam.lookY > 200 || cam.tilt < -0.25 || cam.tilt > 0.02 || cam.spin < 0.1 || cam.spin > 2.7 {
+			t.Fatalf("camera leaves its envelope at %.3fs: %+v", scene.assembleTime, cam)
 		}
-		if math.Abs(zoom-prevZoom) > 0.01 || math.Abs(spin-prevSpin) > 0.12 {
-			t.Fatalf("camera jumps at %.3fs: zoom %v -> %v, spin %v -> %v", scene.assembleTime, prevZoom, zoom, prevSpin, spin)
+		if math.Abs(cam.zoom-prev.zoom) > 0.03 || math.Abs(cam.lookY-prev.lookY) > 3 || math.Abs(cam.tilt-prev.tilt) > 0.01 || math.Abs(cam.spin-prev.spin) > 0.12 {
+			t.Fatalf("camera jumps at %.3fs: %+v -> %+v", scene.assembleTime, prev, cam)
 		}
-		prevZoom, prevSpin = zoom, spin
+		if scene.assembleTime > starIgnition && (cam.lookY != 0 || cam.tilt != 0) {
+			t.Fatalf("the camera must be back on the painted horizon once the scene lights up, got %+v", cam)
+		}
+		prev = cam
 	}
-	if math.Abs(prevZoom-1) > 1e-6 || math.Abs(prevSpin-1) > 1e-6 {
-		t.Fatalf("camera does not come to rest: zoom %v, spin %v", prevZoom, prevSpin)
+	rest := gatherCam{zoom: 1, spin: 1}
+	if prev != rest {
+		t.Fatalf("camera does not come to rest: %+v", prev)
+	}
+	scene.replay()
+	if scene.gatherCamera() != rest {
+		t.Fatal("a replay must ease out of the resting view, not cut to the close-up")
 	}
 	scene.assembleTime, scene.scattered = 1.5, true
-	if zoom, spin := scene.gatherCamera(); zoom != 1 || spin != 1 {
+	if scene.gatherCamera() != rest {
 		t.Fatal("a scattered nebula must not move the camera")
 	}
 	widget := newTreeScene(true, 0, 0, false, nil)
 	widget.assembleTime = 1.5
-	if zoom, spin := widget.gatherCamera(); zoom != 1 || spin != 1 {
+	if widget.gatherCamera() != rest {
 		t.Fatal("the desktop widget must not move the camera")
 	}
 }

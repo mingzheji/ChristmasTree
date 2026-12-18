@@ -628,6 +628,8 @@ type treeScene struct {
 	zoomMin         float64
 	zoomMax         float64
 	defaultZoom     float64
+	viewTilt        float64
+	viewLookY       float64
 	sleigh          reindeerSleighState
 	starFlashed     bool
 	lakeRinged      bool
@@ -751,6 +753,7 @@ func newTreeScene(isWidget bool, initialTheme int, initialZoom float64, lightBgB
 		zoomMin:          zMin,
 		zoomMax:          zMax,
 		defaultZoom:      defZ,
+		viewTilt:         defaultTiltX,
 		budgetScale:      1.0,
 		activeBudget:     1.0,
 		lastInteractAt:   now,
@@ -1561,19 +1564,63 @@ func shatterHang(t float64) float64 {
 	return smoothStep01((t-shatterAt)/0.3) * (1 - smoothStep01((t-implodeAt)/0.3))
 }
 
-// gatherCamera 返回汇聚期间主窗口镜头的缩放倍率与自转倍率：先略微拉远再缓慢推近，
-// 自转随光流加快、蓄力时几乎停住，点亮瞬间一次小幅缩放回弹。不改变俯仰角。
-func (s *treeScene) gatherCamera() (zoomMul, spinMul float64) {
-	if s.isWidget || s.scattered {
-		return 1, 1
-	}
+type gatherCam struct {
+	zoom, lookY, tilt, spin float64
+}
+
+var gatherCamKeys = [...]struct {
+	t float64
+	gatherCam
+}{
+	{0, gatherCam{2.10, 170, -0.20, 1.0}},
+	{gatherPrelude, gatherCam{1.95, 160, -0.20, 1.3}},
+	{gatherPrelude + stairClimbDur*0.55, gatherCam{1.45, 60, -0.12, 2.4}},
+	{waveEndAt, gatherCam{1.12, -40, -0.04, 2.5}},
+	{shatterAt, gatherCam{1.22, -40, -0.04, 1.2}},
+	{shatterAt + 0.16, gatherCam{1.08, -20, -0.02, 0.5}},
+	{implodeAt, gatherCam{1.30, 0, 0, 0.25}},
+	{starIgnition - 0.08, gatherCam{0.93, 0, 0, 0.3}},
+	{starIgnition + 0.14, gatherCam{1.05, 0, 0, 0.4}},
+	{starIgnition + 0.9, gatherCam{1, 0, 0, 1}},
+}
+
+func (s *treeScene) gatherCamera() gatherCam {
+	rest := gatherCam{zoom: 1, spin: 1}
+	keys := gatherCamKeys[:]
 	t := s.assembleTime
-	if t < starIgnition {
-		back := smoothStep01(t/0.7) * (1 - smoothStep01((t-0.7)/(starIgnition-0.7)))
-		return 1 - 0.065*back, (1 + 1.5*smoothStep01(gatherWaveAt(t)*1.6)) * (1 - 0.85*shatterHang(t)) * (1 - 0.92*gatherCharge(t))
+	if s.isWidget || s.scattered || t >= keys[len(keys)-1].t {
+		return rest
 	}
-	k := t - starIgnition
-	return 1 + 0.035*math.Exp(-k*4.5)*(1-math.Exp(-k*45)), 1 - 0.8*math.Exp(-k*2.2)
+	i := 0
+	for i+2 < len(keys) && t >= keys[i+1].t {
+		i++
+	}
+	span := keys[i+1].t - keys[i].t
+	u := clampFloat((t-keys[i].t)/span, 0, 1)
+	h00, h10 := 2*u*u*u-3*u*u+1, u*u*u-2*u*u+u
+	h01, h11 := -2*u*u*u+3*u*u, u*u*u-u*u
+	along := func(pick func(*gatherCam) float64) float64 {
+		v0, v1 := pick(&keys[i].gatherCam), pick(&keys[i+1].gatherCam)
+		m0, m1 := 0.0, 0.0
+		if i > 0 {
+			m0 = (v1 - pick(&keys[i-1].gatherCam)) / (keys[i+1].t - keys[i-1].t)
+		}
+		if i+2 < len(keys) {
+			m1 = (pick(&keys[i+2].gatherCam) - v0) / (keys[i+2].t - keys[i].t)
+		}
+		return h00*v0 + h10*span*m0 + h01*v1 + h11*span*m1
+	}
+	cam := gatherCam{
+		zoom:  along(func(c *gatherCam) float64 { return c.zoom }),
+		lookY: along(func(c *gatherCam) float64 { return c.lookY }),
+		tilt:  along(func(c *gatherCam) float64 { return c.tilt }),
+		spin:  along(func(c *gatherCam) float64 { return c.spin }),
+	}
+	if !s.gatherFresh {
+		in := smoothStep01(t / 0.6)
+		cam = gatherCam{1 + (cam.zoom-1)*in, cam.lookY * in, cam.tilt * in, 1 + (cam.spin-1)*in}
+	}
+	return cam
 }
 
 func easeOutBack(u, overshoot float64) float64 {
@@ -2200,6 +2247,7 @@ func (s *treeScene) project(x, y, z, cosY, sinY, cosX, sinX, cx, cy, fov float64
 	camZ = 780.0 / s.viewZoom
 	depth = camZ + z2
 	if depth <= 55.0 {
+	y -= s.viewLookY
 		return 0, 0, 0, 0, 0, false
 	}
 	scale = fov / depth
@@ -2350,8 +2398,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 
 		// 帧率无关的惯性角速度阻尼与俯仰角弹性回弹
 		if !s.dragging {
-			_, spin := s.gatherCamera()
-			s.rotY += (0.0056*s.rotSpeed*spin + s.dragVelY) * frameScale
+			s.rotY += (0.0056*s.rotSpeed*s.gatherCamera().spin + s.dragVelY) * frameScale
 			s.dragVelY *= math.Pow(0.045, dt)
 			if math.Abs(s.dragVelY) < 0.00005 {
 				s.dragVelY = 0
@@ -2373,8 +2420,8 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		s.tiltX += (s.targetTiltX - s.tiltX) * (1.0 - math.Exp(-7.5*dt))
 		s.zoom += (s.targetZoom - s.zoom) * (1.0 - math.Exp(-9.0*dt))
 	}
-	push, _ := s.gatherCamera()
-	s.viewZoom = s.zoom * push
+	cam := s.gatherCamera()
+	s.viewZoom, s.viewTilt, s.viewLookY = s.zoom*cam.zoom, s.tiltX+cam.tilt, cam.lookY
 
 	// 主题色彩平滑渐变（即使暂停时也允许平滑完成换色）
 	s.advanceThemeTransition(dt)
@@ -2475,7 +2522,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	stageRadius, stageLevel, ambient := s.stageLight()
 	skyLevel := stageLevel + (1-stageLevel)*smoothStep01(stageRadius/1.6)
 	starU, starV := 0.5, 0.2
-	if sx, sy, _, _, _, ok := s.project(0, topY-22, 0, 1, 0, math.Cos(s.tiltX), math.Sin(s.tiltX), cx, cy, fov); ok {
+	if sx, sy, _, _, _, ok := s.project(0, topY-22, 0, 1, 0, math.Cos(s.viewTilt), math.Sin(s.viewTilt), cx, cy, fov); ok {
 		starU, starV = (sx-ox)/w, (sy-oy)/h
 	}
 
@@ -2606,7 +2653,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	}
 
 	cosY, sinY := math.Cos(s.rotY), math.Sin(s.rotY)
-	cosX, sinX := math.Cos(s.tiltX), math.Sin(s.tiltX)
+	cosX, sinX := math.Cos(s.viewTilt), math.Sin(s.viewTilt)
 
 	// 树身核心辉光 + 底座三层全息星环 + 八音盒光波 + 礼盒接地柔光
 	if !s.scattered {
@@ -3091,7 +3138,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			boostA = 1.08
 		}
 		a := min(1.0, twinkle*baseAlpha*ribbonAlpha*depthAlpha*tipDamp*boostA*p.visAlpha*(1+p.lumBias))
-		a = min(1.0, a*(1+1.1*flash+0.35*chargeUp)+0.25*flash*p.visAlpha)
+		a = min(1.0, a*(1+1.1*flash+0.35*chargeUp)+0.25*flash*p.visAlpha) * smoothStep01((p.pdepth-70)/150)
 		col := p.color
 		// 树顶星的暖光洒在上层树冠
 		if starLight > 0 && p.hNorm < 0.38 && (p.kind == kindLeaf || p.kind == kindSnowCluster) {
