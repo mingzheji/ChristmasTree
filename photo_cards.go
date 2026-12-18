@@ -11,8 +11,6 @@ const (
 	photoGoldenAngle = 2.399963229728653
 	photoMinAspect   = 0.62
 	photoMaxAspect   = 1.60
-	photoSlotTop     = 0.36
-	photoSlotSpan    = 0.52
 )
 
 type photoCard struct {
@@ -38,7 +36,7 @@ type photoCard struct {
 
 func photoSlot(i, n int) (h, a float64) {
 	u := (float64(i) + 0.5) / float64(n)
-	return photoSlotTop + photoSlotSpan*math.Pow(u, 0.8), float64(i)*photoGoldenAngle + 0.9
+	return 0.36 + 0.52*math.Pow(u, 0.8), float64(i)*photoGoldenAngle + 0.9
 }
 
 func photoSeat(h, a float64) (x, y, z float64) {
@@ -139,7 +137,7 @@ func (s *treeScene) updatePhotoCards(dt, frameScale, cosY, sinY, cosX, sinX, cx,
 	if n == 0 {
 		return
 	}
-	sizeGoal := 138 - 50*clampFloat(float64(n-3)/21, 0, 1)
+	sizeGoal := 110 - 36*clampFloat(float64(n-4)/14, 0, 1)
 	if s.photoSize == 0 {
 		s.photoSize = sizeGoal
 	}
@@ -205,8 +203,7 @@ func (s *treeScene) updatePhotoCards(dt, frameScale, cosY, sinY, cosX, sinX, cx,
 			c.shade *= 0.5 + 0.5*m
 		}
 		c.roll = c.tilt + 0.03*math.Sin(s.time*1.1+c.phase) + swing
-		grow := 0.8 + 0.4*(c.slotH-photoSlotTop)/photoSlotSpan
-		c.long = s.photoSize * (grow + (1-grow)*m) * easeOutBack(vis, 1.4) * (1 + 0.10*c.hover)
+		c.long = s.photoSize * (1 + 0.15*m) * easeOutBack(vis, 1.4) * (1 + 0.10*c.hover)
 		c.px, c.py, c.pscale, c.depth = sx, sy, sc, dp
 
 		k := len(s.photoOrder)

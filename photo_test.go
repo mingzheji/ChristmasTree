@@ -215,6 +215,7 @@ func TestPhotosHangOnTreeAndOpenOnClick(t *testing.T) {
 	store := filepath.Join(t.TempDir(), "photos")
 	ctrl.photos.load(store)
 	mv := newMainViewState(ctrl)
+	mv.hudOpen = true
 	scene := mv.scene
 	scene.paused = true
 	scene.assembleTime = gatherDoneAt + 2
@@ -429,6 +430,7 @@ func TestWidgetShowsPhotosAndSnapshotHidesPanel(t *testing.T) {
 	}
 
 	mv := newMainViewState(ctrl)
+	mv.hudOpen = true
 	mv.scene.paused = true
 	tr := ui.NewTester(mv.view, 1200, 780)
 	if mv.takeSnapshot(); mv.snapBusy || mv.snapHide {

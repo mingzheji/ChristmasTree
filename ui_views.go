@@ -44,8 +44,7 @@ type mainViewState struct {
 func newMainViewState(ctrl *AppController) *mainViewState {
 	st := ctrl.GetState()
 	mv := &mainViewState{
-		ctrl:    ctrl,
-		hudOpen: true,
+		ctrl: ctrl,
 	}
 	mv.scene = newTreeScene(false, st.ThemeIdx, st.TreeZoom, false, ctrl.sound)
 	mv.scene.crystalNeedles = st.CrystalNeedles

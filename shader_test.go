@@ -56,6 +56,12 @@ func TestMainButtonsClickable(t *testing.T) {
 	mv.scene.paused = true // keep frames deterministic in tester
 
 	tr := ui.NewTester(mv.view, 1200, 780)
+	if mv.hudOpen || tr.HasText("✦ 星尘梦境") || tr.HasText("隐藏面板 (H)") || tr.HasText("MERRY CHRISTMAS") {
+		t.Fatal("the main window should open on the clean picture, with the panel hidden")
+	}
+	if tr.Key(0, ui.KeyH); !mv.hudOpen || !tr.HasText("✦ 星尘梦境") || !tr.HasText("MERRY CHRISTMAS") {
+		t.Fatal("H should bring up the panel and the title")
+	}
 
 	if err := tr.Click("化作银河星云"); err != nil {
 		t.Fatalf("click 化作银河星云 failed: %v", err)
@@ -481,6 +487,7 @@ func TestCrystalNeedlesToggle(t *testing.T) {
 	ctrl := newAppController()
 	defer ctrl.sound.StopAll()
 	mv := newMainViewState(ctrl)
+	mv.hudOpen = true
 	mv.scene.paused = true
 	mv.scene.assembleTime = gatherDoneAt + 2
 	tr := ui.NewTester(mv.view, 1200, 780)

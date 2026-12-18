@@ -38,7 +38,7 @@ A lightweight, cross-platform **pure Go native GPU** 3D particle Christmas tree 
 | `P` | Snapshot: save the current picture as a PNG, without the controls |
 | `←` / `→` / `Delete` | With a photo open: previous / next / take it off the tree |
 | `Space` | Pause / Resume |
-| `H` | Hide the controls and title. Press again or hover in the upper right and click to restore them. |
+| `H` | Show / hide the controls and title (hidden when the main window opens; hovering in the upper right and clicking shows them too) |
 | `F` / `Esc` | Toggle / Exit Fullscreen (`Esc` first closes an open photo) |
 | `0` / Double-Click | Reset Camera Angle & Zoom |
 
