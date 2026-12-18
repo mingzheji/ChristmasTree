@@ -467,7 +467,14 @@ func TestGatherTimeline(t *testing.T) {
 			if d := dist(at(scene, p, 0), start[i]); d > 1e-6 {
 				t.Fatalf("%s: particle %d starts %v away from where the gather found it", name, i, d)
 			}
-			for _, edge := range []float64{p.pullT0, p.pullT1, p.landT, p.landT + p.settleDur} {
+			edges := []float64{p.pullT0, p.pullT1, p.landT, p.landT + p.settleDur}
+			if p.kind == kindOrnament {
+				if !(p.burstT0 >= starIgnition && p.burstT0 < p.burstT1 && p.burstT1 < gatherDoneAt) {
+					t.Fatalf("%s: ornament %d bursts %v..%v outside the ignition cascade", name, i, p.burstT0, p.burstT1)
+				}
+				edges = append(edges, p.burstT0, p.burstT1)
+			}
+			for _, edge := range edges {
 				if d := dist(at(scene, p, edge-eps), at(scene, p, edge+eps)); d > 1 {
 					t.Fatalf("%s: particle %d jumps %v at %v", name, i, d, edge)
 				}

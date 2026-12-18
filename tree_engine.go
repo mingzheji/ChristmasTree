@@ -61,7 +61,7 @@ const (
 	starIgnition    = waveEndAt + gatherHold
 	igniteSweepDur  = 0.95
 	nebulaOrbitRate = 0.27
-	gatherDoneAt    = starIgnition + 0.9
+	gatherDoneAt    = starIgnition + igniteSweepDur*1.08 + 0.2
 
 	defaultTiltX = 0.12
 	tiltSoftMin  = -0.22
@@ -481,8 +481,11 @@ type treeParticle struct {
 	pullT1      float64
 	landT       float64
 	swirl       float64
+	burstT0     float64
+	burstT1     float64
 	heat        float64
 	landFlash   float64
+	absorb      float64
 	landed      bool
 
 	psx, psy, pscale, pdepth, pcamZ float64
@@ -955,11 +958,7 @@ func (s *treeScene) createTree(withSound bool) {
 	for strand := 0; strand < 3; strand++ {
 		for i := 0; i < perStrand; i++ {
 			hNorm := float64(i) / float64(max(1, perStrand-1))
-			// Three interwoven strands follow the same helix.
-			braid := hNorm*math.Pi*12 + float64(strand)*math.Pi*2/3
-			angle := hNorm*math.Pi*2*4.15 + 0.06*math.Sin(braid)
-			r := (hNorm*baseR*1.10 + 9.0) + math.Sin(braid)*7.0
-			y := topY + 8.0 + hNorm*(botY-topY-6.0) + math.Cos(braid)*(4+7*hNorm)
+			angle, r, y := ribbonCyl(strand, hNorm)
 			jitter := randRange(-0.6, 0.6)
 			s.treeParticles = append(s.treeParticles, treeParticle{
 				kind:    kindRibbon,
@@ -1508,6 +1507,27 @@ func getStairPos(prog, offsetA, offsetR, offsetY float64) (float64, float64, flo
 	return math.Cos(ang) * r, y, math.Sin(ang) * r
 }
 
+func ribbonCyl(strand int, hNorm float64) (ang, r, y float64) {
+	// Three interwoven strands follow the same helix.
+	braid := hNorm*math.Pi*12 + float64(strand)*math.Pi*2/3
+	ang = hNorm*math.Pi*2*4.15 + 0.06*math.Sin(braid)
+	r = (hNorm*baseR*1.10 + 9.0) + math.Sin(braid)*7.0
+	y = topY + 8.0 + hNorm*(botY-topY-6.0) + math.Cos(braid)*(4+7*hNorm)
+	return ang, r, y
+}
+
+func (p *treeParticle) pathCyl(prog float64) (ang, r, y float64) {
+	if p.kind == kindRibbon {
+		return ribbonCyl(p.strand, 1-clampFloat(prog, 0, 1))
+	}
+	return stairCyl(prog, p.stairOffA, p.stairOffR, p.stairOffY)
+}
+
+func (p *treeParticle) pathPos(prog float64) (float64, float64, float64) {
+	ang, r, y := p.pathCyl(prog)
+	return math.Cos(ang) * r, y, math.Sin(ang) * r
+}
+
 func (s *treeScene) driftBlend(t float64) float64 {
 	if s.gatherFresh {
 		return 1
@@ -1544,14 +1564,18 @@ func (s *treeScene) gatherFrameAt(t float64) gatherFrame {
 
 func (p *treeParticle) gatherTo(gf *gatherFrame) {
 	p.visAlpha = gf.alpha
-	p.flightSpeed, p.heat, p.landFlash, p.landed = 0, 0, 0, false
+	p.flightSpeed, p.heat, p.landFlash, p.absorb, p.landed = 0, 0, 0, 0, false
+	if gf.t >= p.landT && p.kind == kindOrnament {
+		p.burstTo(gf)
+		return
+	}
 	if gf.t >= p.landT {
 		settleElapsed := gf.t - p.landT
 		p.landed = true
 		if settleElapsed < p.settleDur {
 			u := settleElapsed / p.settleDur
 			e := easeOutBack(u, 1.15)
-			ex, ey, ez := getStairPos(p.targetS, p.stairOffA, p.stairOffR, p.stairOffY)
+			ex, ey, ez := p.pathPos(p.targetS)
 			p.x = ex + (p.tx-ex)*e
 			p.y = ey + (p.ty-ey)*e
 			p.z = ez + (p.tz-ez)*e
@@ -1577,13 +1601,40 @@ func (p *treeParticle) gatherTo(gf *gatherFrame) {
 	// Stagger progress along the helix. Equal progress collapses every
 	// airborne particle into one overexposed point at the wave front.
 	curS := p.climbProgress(p.joinS, climbU)
-	ha, hr, hy := stairCyl(curS, p.stairOffA, p.stairOffR, p.stairOffY)
+	ha, hr, hy := p.pathCyl(curS)
 	ang := ha - p.swirl*(1-eJoin)
 	rad := math.Hypot(fx, fz)
 	rad += (hr - rad) * eJoin
 	p.x, p.y, p.z = math.Cos(ang)*rad, fy+(hy-fy)*eJoin, math.Sin(ang)*rad
 	p.flightSpeed = math.Sin(joinU * math.Pi * 0.5)
 	p.heat = eJoin
+}
+
+func (p *treeParticle) burstTo(gf *gatherFrame) {
+	const starY = topY - 22.0
+	switch {
+	case gf.t >= p.burstT1:
+		elapsed := gf.t - p.burstT1
+		p.landed = true
+		p.x, p.y, p.z = p.tx, p.ty, p.tz
+		if elapsed < 1.8 {
+			p.heat = math.Exp(-elapsed / 0.30)
+			d := elapsed / 0.13
+			p.landFlash = math.Exp(-d * d)
+		}
+	case gf.t >= p.burstT0:
+		u := (gf.t - p.burstT0) / (p.burstT1 - p.burstT0)
+		out := 1 - (1-u)*(1-u)
+		p.x, p.y, p.z = p.tx*out, starY+(p.ty-starY)*u*u, p.tz*out
+		p.flightSpeed, p.heat = 1, 1
+		p.absorb = max(0.0, 1-u*5)
+	default:
+		u := min(1.0, (gf.t-p.landT)/0.18)
+		e := u * u * (3 - 2*u)
+		ex, ey, ez := p.pathPos(p.targetS)
+		p.x, p.y, p.z = ex*(1-e), ey+(starY-ey)*e, ez*(1-e)
+		p.flightSpeed, p.heat, p.absorb = 1, 1, e
+	}
 }
 
 func (s *treeScene) prepareSpiralGather(fresh, withSound bool) {
@@ -1615,6 +1666,11 @@ func (s *treeScene) prepareSpiralGather(fresh, withSound bool) {
 		case kindRibbon:
 			p.targetS = clampFloat(1.0-p.hNorm, 0, 0.99)
 			p.climbSpan = 0.28
+		case kindOrnament:
+			p.targetS = 1.0
+			p.climbSpan = randRange(0.45, 0.70)
+			p.burstT0 = starIgnition + randRange(0, 0.05)
+			p.burstT1 = starIgnition + max(0.16, p.hNorm*1.08*igniteSweepDur*randRange(0.94, 1.0))
 		default:
 			p.targetS = clampFloat(1.0-p.hNorm, 0, 0.99)
 			p.climbSpan = randRange(0.22, 0.34)
@@ -1628,7 +1684,7 @@ func (s *treeScene) prepareSpiralGather(fresh, withSound bool) {
 		p.stairOffY = randRange(-14, 14)
 		p.settleDur = randRange(0.42, 0.62)
 		p.flightSpeed = 0
-		p.heat, p.landFlash, p.landed = 0, 0, false
+		p.heat, p.landFlash, p.absorb, p.landed = 0, 0, 0, false
 
 		if fresh || s.gatherFromTree {
 			sa := randRange(0, math.Pi*2)
@@ -1655,7 +1711,7 @@ func (s *treeScene) prepareSpiralGather(fresh, withSound bool) {
 
 		orbit := nebulaOrbitRate * p.pullT0
 		fx, _, fz := p.driftPos(math.Cos(orbit), math.Sin(orbit), s.driftBlend(p.pullT0))
-		ha, _, _ := stairCyl(p.joinS, p.stairOffA, 0, 0)
+		ha, _, _ := p.pathCyl(p.joinS)
 		p.swirl = math.Mod(ha-math.Atan2(fz, fx), 2*math.Pi)
 		for p.swirl < 0.3*math.Pi {
 			p.swirl += 2 * math.Pi
@@ -2558,6 +2614,10 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 		for k := 0; k < emit; k++ {
 			sx, sy, sz := getStairPos(max(0.0, headS-randRange(0, 0.045)), float64(rand.IntN(3))*math.Pi*2/3+randRange(-0.26, 0.26), randRange(-26, 26), randRange(-8, 8))
+			if k%4 == 3 {
+				ang, rad, y := ribbonCyl(rand.IntN(3), 1-max(0.0, headS-randRange(0, 0.03)))
+				sx, sy, sz = math.Cos(ang)*rad, y, math.Sin(ang)*rad
+			}
 			s.spiralSparkles = append(s.spiralSparkles, spiralSparkle{
 				x: sx, y: sy, z: sz, vy: randRange(-0.2, 0.15),
 				size: randRange(3.5, 7.8), alpha: randRange(0.55, 0.9), color: pickRGB(t.ribbon),
@@ -2579,7 +2639,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			continue
 		}
 		p.flightSpeed = 0
-		p.heat, p.landFlash, p.landed = 0, 0, false
+		p.heat, p.landFlash, p.absorb, p.landed = 0, 0, 0, false
 
 		if s.scattered {
 			p.visAlpha = 1
@@ -2768,7 +2828,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		twinkle := 0.6 + 0.4*math.Sin(s.time*p.twinkle*depthFreq+p.phase)
 		focusOffset := math.Abs(p.pdepth-p.pcamZ) / 280.0
 		isFront := p.pdepth < p.pcamZ-35.0
-		isSoftBokeh := !p.flare && p.kind != kindSnowCluster && focusOffset > 0.74 && (p.kind == kindOrnament || p.kind == kindLeaf)
+		isSoftBokeh := !p.flare && p.kind != kindSnowCluster && focusOffset > 0.74 && p.heat < 0.5 && (p.kind == kindOrnament || p.kind == kindLeaf)
 		dofExpand := 1.0
 		if isSoftBokeh {
 			dofExpand = 1.0 + (focusOffset-0.74)*0.68
@@ -2857,7 +2917,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			extra = float32(0.75 * max(p.flightSpeed, p.heat, flash))
 		}
 		if !s.scattered && p.flightSpeed > 0 {
-			sz *= 1 - 0.46*p.flightSpeed
+			sz *= (1 - 0.46*p.flightSpeed) * (1 - 0.72*p.absorb)
 			a *= 1 - 0.42*p.flightSpeed
 		}
 		if !s.isWidget && !s.scattered && p.landed && p.kind == kindRibbon {
@@ -2871,10 +2931,11 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		if eco < 0.65 && p.screenSpeed > 3.1 && p.visAlpha > 0.25 {
 			forceActive := math.Abs(p.fvx)+math.Abs(p.fvy)+math.Abs(p.fvz) > 22.0
 			// The helix is dense enough that a subset of trails still reads as one stream.
-			trailing := p.flightSpeed > 0.14 && (s.scattered || idx%3 == 0)
+			meteor := p.kind == kindOrnament && gf.t >= p.burstT0 && !p.landed
+			trailing := p.flightSpeed > 0.14 && (s.scattered || idx%3 == 0 || meteor)
 			if trailing || forceActive || (s.scattered && p.screenSpeed > 4.2) {
 				streakR := clampFloat(p.screenSpeed*1.75, sz*1.85, 52.0)
-				if !s.scattered && !forceActive {
+				if !s.scattered && !forceActive && !meteor {
 					streakR = min(streakR, 26)
 				}
 				trailAlpha := min(0.88, a*clampFloat((p.screenSpeed-2.6)/11.0, 0.22, 0.85))
@@ -2888,6 +2949,23 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			glintW := float32(sz * (2.6 + s.musicPulse*0.9))
 			glintH := float32(max(2.0, sz*0.58))
 			s.pushQuad(float32(p.psx), float32(p.psy), glintW, glintH, col, float32(a*0.36), spriteAnamorphic, 0, glowMode)
+		}
+	}
+
+	// 丝带光笔：三股笔尖沿丝带轨迹随波前自下而上画出
+	if !s.scattered && gf.t > gatherPrelude && gf.t < waveEndAt {
+		tipA := smoothStep01((gf.t-gatherPrelude)/0.3) * (1 - smoothStep01((gf.t-(waveEndAt-0.2))/0.2))
+		tipExtra := s.widgetVivid
+		if !s.isWidget {
+			tipExtra = 0.5
+		}
+		for strand := 0; strand < 3; strand++ {
+			ang, rad, y := ribbonCyl(strand, 1-gf.waveS)
+			if sx, sy, sc, _, _, ok := s.project(math.Cos(ang)*rad, y, math.Sin(ang)*rad, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
+				tipR := float32((11 + 3*math.Sin(s.time*9+float64(strand)*2.1)) * sc)
+				s.pushQuadExtra(float32(sx), float32(sy), tipR*2.4, tipR*2.4, vis.ring, float32(0.30*tipA), spriteSoftDisc, 0, glowMode, tipExtra)
+				s.pushQuadExtra(float32(sx), float32(sy), tipR, tipR, vis.star[1], float32(0.9*tipA), spriteFlare, float32(s.time*1.3), glowMode, tipExtra)
+			}
 		}
 	}
 
