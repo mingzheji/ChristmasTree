@@ -248,6 +248,13 @@ func TestPhotosHangOnTreeAndOpenOnClick(t *testing.T) {
 		t.Fatalf("the photo should show as a small card on the tree, %d pixels of it show", onTree)
 	}
 
+	scene.rotY += math.Pi
+	settlePhotos(scene, tr, 1)
+	if hidden, _ := countNear(tr.Image(), testMagenta); card.front || card.alpha > 0.01 || hidden > onTree/20 || scene.photoAt(card.px, card.py) == photos[0] {
+		t.Fatalf("a photo on the far side should be hidden behind the tree, %d pixels of it still show", hidden)
+	}
+	card = facePhoto(scene, tr, photos[0])
+
 	scene.handlePointer(ui.InputEvent{Kind: ui.InputPointerMove, X: float32(card.px), Y: float32(card.py)})
 	if scene.hoverPhoto != photos[0] {
 		t.Fatal("pointing at a photo should mark it as the one a click opens")
@@ -267,6 +274,14 @@ func TestPhotosHangOnTreeAndOpenOnClick(t *testing.T) {
 	}
 	if box.Min.X < 60 || box.Max.X > 740 || box.Min.Y < 15 || box.Max.Y > 500 || absInt(box.Min.X+box.Max.X-800) > 6 {
 		t.Fatalf("the opened photo should sit centred inside the window, got %v", box)
+	}
+	for _, at := range []image.Point{{(box.Min.X + box.Max.X) / 2, box.Max.Y + 8}, {box.Max.X + 8, (box.Min.Y + box.Max.Y) / 2}, {(box.Min.X + box.Max.X) / 2, box.Min.Y - 8}} {
+		if c := tr.Image().RGBAAt(at.X, at.Y); int(c.R)+int(c.G)+int(c.B) > 300 {
+			t.Fatalf("a photo is shown without a frame, but %v beside it is as bright as %v", at, c)
+		}
+	}
+	if w, h := photoBox(120, 1.5); w != 120 || h != 80 {
+		t.Fatalf("a photo's card should be the photo itself, got %vx%v", w, h)
 	}
 
 	tr.Key(0, ui.KeyRight)

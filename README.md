@@ -14,7 +14,7 @@ A lightweight, cross-platform **pure Go native GPU** 3D particle Christmas tree 
   - Staged entrances and a scene that answers: a comet head leads the three ribbons up from the ground, the ornaments ride into the star and burst out of it as meteors when it ignites; the stream and the flash mirror on the frozen lake, and the shockwave pushes the snow aside.
   - Camera work: it opens low and close to the base, circles and pulls back as the tree grows, pushes into the shards as they hang, falls back as they return and settles after the ignition.
 - **Photo Ornaments & Snapshots**:
-  - Click "＋ 添加照片" (add photos) or drop image files on the window to hang them on the tree as instant-photo cards (up to 24; JPG / PNG / WebP / BMP / GIF). They turn with the tree, appear one by one as the wave of light sweeps down, and drift along when the tree becomes a nebula.
+  - Click "＋ 添加照片" (add photos) or drop image files on the window to hang them on the tree, frameless (up to 24; JPG / PNG / WebP / BMP / GIF). They turn with the tree, appear one by one as the wave of light sweeps down, and drift along when the tree becomes a nebula.
   - Click a photo on the tree to open it, `←` / `→` to browse, `Delete` to take it off. A shrunk copy is kept in the app's data directory so the photos are back next launch; taking one off only deletes that copy, never the original. The desktop widget shows the same photos.
   - "拍照留念" (snapshot) saves the current picture without the controls as a PNG in `ChristmasTree` under the system Pictures folder.
 - **Pure Go Synthesized Audio**:
