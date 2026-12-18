@@ -439,6 +439,31 @@ func TestAssemblyResizeAndClimb(t *testing.T) {
 	}
 }
 
+func TestDepthSortFarToNear(t *testing.T) {
+	scene := newTreeScene(false, 0, 0, false, nil)
+	for i := range scene.treeParticles {
+		scene.treeParticles[i].pdepth = float64((i*7919)%2003) * 0.9
+		if i%3 == 0 {
+			scene.renderIdx = append(scene.renderIdx, i)
+		}
+	}
+	n, seen := len(scene.renderIdx), map[int]bool{}
+	scene.sortRenderByDepth()
+	if len(scene.renderIdx) != n {
+		t.Fatalf("depth sort kept %d of %d particles", len(scene.renderIdx), n)
+	}
+	bin := 2002 * 0.9 / float64(depthBinCount-1)
+	for k, idx := range scene.renderIdx {
+		if seen[idx] || idx%3 != 0 {
+			t.Fatalf("depth sort returned particle %d twice or unasked", idx)
+		}
+		seen[idx] = true
+		if k > 0 && scene.treeParticles[idx].pdepth > scene.treeParticles[scene.renderIdx[k-1]].pdepth+bin+1e-9 {
+			t.Fatalf("particle %d is drawn after a nearer one", idx)
+		}
+	}
+}
+
 func TestGatherTimeline(t *testing.T) {
 	for _, s := range []float64{0, 0.02, 0.37, 0.99, 1} {
 		if got := gatherWaveAt(gatherTimeAt(s)); math.Abs(got-s) > 1e-9 {

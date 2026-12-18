@@ -70,6 +70,7 @@ const (
 	tiltHardMax  = 0.56
 
 	instanceStride = 8
+	depthBinCount  = 1024
 )
 
 type rgb3 struct {
@@ -456,6 +457,7 @@ type treeParticle struct {
 	x, y, z     float64
 	hNorm       float64
 	size        float64
+	lumBias     float64
 	color       rgb3
 	fromColor   rgb3
 	targetColor rgb3
@@ -664,6 +666,8 @@ type treeScene struct {
 
 	// 零 GC 预分配排序缓冲与 GPU Instanced 顶点数据
 	renderIdx  []int
+	sortedIdx  []int
+	depthBins  [depthBinCount]int
 	reflectIdx []int
 	instRects  []ui.Rect
 	instData   []float32
@@ -743,8 +747,8 @@ func newTreeScene(isWidget bool, initialTheme int, initialZoom float64, lightBgB
 		fpsLabel:         "60 FPS",
 		hand:             handInteractState{x: 0.5, y: 0.5, ix: 0.5, iy: 0.5, openness: 0.5},
 		sleigh:           newReindeerSleighState(),
-		instRects:        make([]ui.Rect, 0, 5600),
-		instData:         make([]float32, 0, 5600*instanceStride),
+		instRects:        make([]ui.Rect, 0, 12000),
+		instData:         make([]float32, 0, 12000*instanceStride),
 		skyVals:          skyShader.NewValues(),
 		uTime:            skyShader.Uniform("Time"),
 		uEco:             skyShader.Uniform("Eco"),
@@ -915,7 +919,7 @@ func (s *treeScene) createTree(withSound bool) {
 	bScale := s.activeBudget
 
 	// 1. 树叶星尘主层
-	leafBase := 3700.0
+	leafBase := 5600.0
 	if s.isWidget {
 		leafBase = 1520.0
 	}
@@ -934,6 +938,17 @@ func (s *treeScene) createTree(withSound bool) {
 		if radial > 0.86 {
 			sz = randRange(3.8, 7.0)
 		}
+		lumBias, flareOdds := 0.0, 0.14
+		if !s.isWidget {
+			// 主窗口：多数极细、少数较大的星尘；树冠内部压暗、每层枝梢提亮，撑出体积感
+			grain := rand.Float64()
+			sz = 1.7 + 3.4*math.Pow(grain, 2.4)
+			if radial > 0.86 {
+				sz = 2.8 + 4.2*math.Pow(grain, 1.5)
+			}
+			lumBias = (0.52+0.62*radial*radial)*(0.86+0.30*tierPhase) - 1
+			flareOdds = 0.10
+		}
 		s.treeParticles = append(s.treeParticles, treeParticle{
 			kind:    kindLeaf,
 			tx:      math.Cos(angle) * r,
@@ -941,11 +956,12 @@ func (s *treeScene) createTree(withSound bool) {
 			tz:      math.Sin(angle) * r,
 			hNorm:   hNorm,
 			size:    sz,
+			lumBias: lumBias,
 			color:   pickRGB(t.leaves),
 			phase:   randRange(0, math.Pi*2),
 			twinkle: randRange(1.5, 3.6),
-			flare:   radial > 0.94 && rand.Float64() < 0.14,
-			reflect: !s.isWidget && radial > 0.76 && hNorm > 0.42 && rand.Float64() < 0.25,
+			flare:   radial > 0.94 && rand.Float64() < flareOdds,
+			reflect: !s.isWidget && radial > 0.76 && hNorm > 0.42 && rand.Float64() < 0.17,
 			ease:    randRange(0.032, 0.062),
 		})
 	}
@@ -2081,6 +2097,37 @@ func (s *treeScene) project(x, y, z, cosY, sinY, cosX, sinX, cx, cy, fov float64
 	return sx, sy, scale, depth, camZ, true
 }
 
+func (s *treeScene) sortRenderByDepth() {
+	if len(s.renderIdx) < 2 {
+		return
+	}
+	far, near := math.Inf(-1), math.Inf(1)
+	for _, idx := range s.renderIdx {
+		d := s.treeParticles[idx].pdepth
+		far, near = max(far, d), min(near, d)
+	}
+	scale := (depthBinCount - 1) / max(1e-6, far-near)
+	clear(s.depthBins[:])
+	for _, idx := range s.renderIdx {
+		s.depthBins[int((far-s.treeParticles[idx].pdepth)*scale)]++
+	}
+	at := 0
+	for b, n := range s.depthBins {
+		s.depthBins[b] = at
+		at += n
+	}
+	if cap(s.sortedIdx) < len(s.renderIdx) {
+		s.sortedIdx = make([]int, len(s.renderIdx), cap(s.renderIdx))
+	}
+	s.sortedIdx = s.sortedIdx[:len(s.renderIdx)]
+	for _, idx := range s.renderIdx {
+		b := int((far - s.treeParticles[idx].pdepth) * scale)
+		s.sortedIdx[s.depthBins[b]] = idx
+		s.depthBins[b]++
+	}
+	s.renderIdx, s.sortedIdx = s.sortedIdx, s.renderIdx
+}
+
 func (s *treeScene) pushQuad(cx, cy, halfW, halfH float32, col rgb3, alpha, kind, rot, mode float32) {
 	s.pushQuadExtra(cx, cy, halfW, halfH, col, alpha, kind, rot, mode, s.widgetVivid)
 }
@@ -2761,22 +2808,17 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	}
 
 	// 按深度从远到近排序主树粒子
-	slices.SortFunc(s.renderIdx, func(a, b int) int {
-		da, db := s.treeParticles[a].pdepth, s.treeParticles[b].pdepth
-		if da > db {
-			return -1
-		}
-		if da < db {
-			return 1
-		}
-		return 0
-	})
+	s.sortRenderByDepth()
 
 	breathWaveY := 1.0 - math.Mod(s.time*0.24, 1.4)
 	noteBandY := 0.88 - s.musicPitch*0.72
 	igniteFront := -1.0
 	if !s.scattered && s.assembleTime >= starIgnition && s.assembleTime < starIgnition+igniteSweepDur+0.4 {
 		igniteFront = (s.assembleTime - starIgnition) / igniteSweepDur
+	}
+	starLight := 0.0
+	if !s.scattered && !s.useLightPalette() {
+		starLight = smoothStep01((s.assembleTime - starIgnition) / 0.5)
 	}
 
 	for _, idx := range s.renderIdx {
@@ -2915,9 +2957,15 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		if auroraBoost > 1.0 {
 			boostA = 1.08
 		}
-		a := min(1.0, twinkle*baseAlpha*ribbonAlpha*depthAlpha*tipDamp*boostA*p.visAlpha)
+		a := min(1.0, twinkle*baseAlpha*ribbonAlpha*depthAlpha*tipDamp*boostA*p.visAlpha*(1+p.lumBias))
 		a = min(1.0, a*(1+1.1*flash)+0.25*flash*p.visAlpha)
 		col := p.color
+		// 树顶星的暖光洒在上层树冠
+		if starLight > 0 && p.hNorm < 0.38 && (p.kind == kindLeaf || p.kind == kindSnowCluster) {
+			lit := (1 - p.hNorm/0.38) * (1 - p.hNorm/0.38) * starLight
+			col = lerpRGB(col, vis.star[2], float32(0.45*lit))
+			a = min(1.0, a*(1+0.3*lit))
+		}
 		if warm := max((0.5+0.3*math.Sin(p.phase*5))*p.heat, 0.6*flash); warm > 0.01 {
 			col = lerpRGB(col, hotRGB, float32(warm))
 		}
