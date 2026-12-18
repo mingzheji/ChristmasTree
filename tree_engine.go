@@ -3126,6 +3126,9 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				grow := 2.0 + 3.4*grain*grain
 				if p.kind == kindOrnament {
 					grow = 2.6
+					if s.isWidget {
+						grow = 1.5
+					}
 				}
 				sp, rot = spriteShard, tumble
 				sz *= 1 + (grow-1)*min(1.0, gf.shatter*4)

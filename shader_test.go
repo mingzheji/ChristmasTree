@@ -686,14 +686,15 @@ func TestGatherTimeline(t *testing.T) {
 }
 
 // TREE_SNAP_DIR=out go test -run TestGatherSnapshots renders key frames of the
-// gather through the real shaders on the CPU. TREE_SNAP_TIMES, TREE_SNAP_SIZE
-// and TREE_SNAP_MODE (intro, replay, nebula, widget) choose what is drawn.
+// gather through the real shaders on the CPU. TREE_SNAP_TIMES, TREE_SNAP_SIZE,
+// TREE_SNAP_THEME (index) and TREE_SNAP_MODE (intro, replay, nebula, widget)
+// choose what is drawn.
 func TestGatherSnapshots(t *testing.T) {
 	dir := os.Getenv("TREE_SNAP_DIR")
 	if dir == "" {
 		t.Skip("TREE_SNAP_DIR is not set")
 	}
-	times := []float64{0.3, 0.8, 1.6, 2.6, 3.4, 3.85, 4.1, 4.2, 4.6, 6.5}
+	times := []float64{0.5, 1.3, 2.6, 3.6, 4.36, 5.05, 5.4, 5.6, 6.0, 8.5}
 	if v := os.Getenv("TREE_SNAP_TIMES"); v != "" {
 		times = times[:0]
 		for _, f := range strings.Split(v, ",") {
@@ -725,6 +726,14 @@ func TestGatherSnapshots(t *testing.T) {
 		mv := newMainViewState(ctrl)
 		mv.hudOpen = false
 		view, scene = mv.view, mv.scene
+	}
+	if v := os.Getenv("TREE_SNAP_THEME"); v != "" {
+		idx, err := strconv.Atoi(v)
+		if err != nil || idx < 0 || idx >= len(themes) {
+			t.Fatalf("TREE_SNAP_THEME: %q is not a theme index", v)
+		}
+		scene.themeIdx = idx
+		scene.createTree(false)
 	}
 	scene.paused = true
 	tr := ui.NewTester(view, w, h)
