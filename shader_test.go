@@ -439,6 +439,44 @@ func TestAssemblyResizeAndClimb(t *testing.T) {
 	}
 }
 
+func TestCanopySwellsBeyondACone(t *testing.T) {
+	if canopyR(0) != 0 || math.Abs(canopyR(1)-baseR) > 1e-9 {
+		t.Fatalf("the canopy should run from a point at the tip to baseR at the lowest branches, got %v..%v", canopyR(0), canopyR(1))
+	}
+	prev := 0.0
+	for step := 1; step <= 100; step++ {
+		h := float64(step) / 100
+		r := canopyR(h)
+		if r <= prev || (step < 100 && r <= baseR*h) {
+			t.Fatalf("the canopy narrows or is no fuller than a straight cone at %.2f: %v after %v", h, r, prev)
+		}
+		prev = r
+	}
+
+	scene := newTreeScene(false, 0, 0, false, nil)
+	leaves, lower := 0, 0
+	for i := range scene.treeParticles {
+		p := &scene.treeParticles[i]
+		switch p.kind {
+		case kindLeaf:
+			leaves++
+			if p.hNorm > 0.5 {
+				lower++
+			}
+			if reach := math.Hypot(p.tx, p.tz); reach > canopyR(p.hNorm)*1.09 {
+				t.Fatalf("leaf %d sticks %v out of a canopy that is %v wide there", i, reach, canopyR(p.hNorm))
+			}
+		case kindRibbon:
+			if p.ty > botY {
+				t.Fatalf("ribbon particle %d hangs below the lowest branches", i)
+			}
+		}
+	}
+	if lower < leaves*6/10 {
+		t.Fatalf("the wide lower half of the tree holds only %d of %d leaves", lower, leaves)
+	}
+}
+
 func TestCrystalNeedlesToggle(t *testing.T) {
 	ctrl := newAppController()
 	defer ctrl.sound.StopAll()

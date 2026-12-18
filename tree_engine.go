@@ -47,11 +47,13 @@ const (
 
 	themeTransitionDur = 0.75
 
-	treeH  = 590.0
-	baseR  = 250.0
-	topY   = -treeH * 0.55
-	botY   = treeH * 0.45
-	floorY = botY + 34.0
+	treeH       = 640.0
+	baseR       = 290.0
+	canopyBulge = 0.32
+	ribbonReach = 0.95
+	topY        = -treeH * 0.55
+	botY        = treeH * 0.45
+	floorY      = botY + 34.0
 
 	stairTurns      = 5.5
 	gatherPrelude   = 0.85
@@ -767,8 +769,8 @@ func newTreeScene(isWidget bool, initialTheme int, initialZoom float64, lightBgB
 		fpsLabel:         "60 FPS",
 		hand:             handInteractState{x: 0.5, y: 0.5, ix: 0.5, iy: 0.5, openness: 0.5},
 		sleigh:           newReindeerSleighState(),
-		instRects:        make([]ui.Rect, 0, 12000),
-		instData:         make([]float32, 0, 12000*instanceStride),
+		instRects:        make([]ui.Rect, 0, 20000),
+		instData:         make([]float32, 0, 20000*instanceStride),
 		skyVals:          skyShader.NewValues(),
 		uTime:            skyShader.Uniform("Time"),
 		uEco:             skyShader.Uniform("Eco"),
@@ -941,21 +943,21 @@ func (s *treeScene) createTree(withSound bool) {
 	bScale := s.activeBudget
 
 	// 1. 树叶星尘主层
-	leafBase := 5600.0
+	leafBase := 8600.0
 	if s.isWidget {
-		leafBase = 1520.0
+		leafBase = 2000.0
 	}
 	leafCount := int(math.Round(leafBase * bScale))
 	for i := 0; i < leafCount; i++ {
-		hNorm := math.Pow(rand.Float64(), 0.82)
+		hNorm := math.Pow(rand.Float64(), 0.58)
 		yBase := topY + hNorm*(botY-topY)
 		tierPhase := math.Mod(hNorm*8.0, 1.0)
-		tierProfile := 0.56 + 0.51*math.Pow(tierPhase, 0.65)
-		maxR := hNorm * baseR * tierProfile
+		tierProfile := 0.64 + 0.44*math.Pow(tierPhase, 0.65)
+		maxR := canopyR(hNorm) * tierProfile
 		radial := math.Pow(rand.Float64(), 0.34)
 		r := maxR * radial
 		angle := rand.Float64() * math.Pi * 2
-		droop := math.Pow(radial, 1.8) * (10.0 + hNorm*16.0)
+		droop := math.Pow(radial, 1.8) * (11.0 + hNorm*18.0)
 		sz := randRange(2.5, 5.0)
 		if radial > 0.86 {
 			sz = randRange(3.8, 7.0)
@@ -992,9 +994,9 @@ func (s *treeScene) createTree(withSound bool) {
 	}
 
 	// 2. 螺旋丝带光流层
-	perStrandBase := 285.0
+	perStrandBase := 360.0
 	if s.isWidget {
-		perStrandBase = 210.0
+		perStrandBase = 260.0
 	}
 	perStrand := int(math.Round(perStrandBase * bScale))
 	for strand := 0; strand < 3; strand++ {
@@ -1021,15 +1023,15 @@ func (s *treeScene) createTree(withSound bool) {
 	}
 
 	// 3. 树身宝石装饰球
-	ornBase := 160.0
+	ornBase := 200.0
 	if s.isWidget {
-		ornBase = 115.0
+		ornBase = 135.0
 	}
 	ornCount := int(math.Round(ornBase * bScale))
 	for i := 0; i < ornCount; i++ {
 		hNorm := randRange(0.10, 0.96)
 		y := topY + hNorm*(botY-topY)
-		r := hNorm * baseR * randRange(0.86, 1.06)
+		r := canopyR(hNorm) * randRange(0.86, 1.06)
 		angle := randRange(0, math.Pi*2)
 		s.treeParticles = append(s.treeParticles, treeParticle{
 			kind:    kindOrnament,
@@ -1049,7 +1051,7 @@ func (s *treeScene) createTree(withSound bool) {
 	}
 
 	// 4. 外层轻盈雪花星簇
-	clBase := 42.0
+	clBase := 50.0
 	if s.isWidget {
 		clBase = 48.0
 	}
@@ -1057,7 +1059,7 @@ func (s *treeScene) createTree(withSound bool) {
 	for i := 0; i < clusterCount; i++ {
 		hNorm := randRange(0.12, 0.95)
 		y := topY + hNorm*(botY-topY) + randRange(-10, 10)
-		outerR := hNorm*baseR*randRange(1.10, 1.28) + randRange(12, 34)
+		outerR := canopyR(hNorm)*randRange(1.10, 1.28) + randRange(12, 34)
 		angle := randRange(0, math.Pi*2)
 		s.treeParticles = append(s.treeParticles, treeParticle{
 			kind:    kindSnowCluster,
@@ -1085,7 +1087,7 @@ func (s *treeScene) createTree(withSound bool) {
 	}
 	for g := 0; g < giftBoxes; g++ {
 		baseAngle := float64(g)/float64(giftBoxes)*math.Pi*2 + randRange(-0.22, 0.22)
-		dist := randRange(92, 188)
+		dist := randRange(0.37, 0.75) * baseR
 		cxBox := math.Cos(baseAngle) * dist
 		czBox := math.Sin(baseAngle) * dist
 		bw := randRange(26, 44)
@@ -1215,7 +1217,7 @@ func (s *treeScene) createTree(withSound bool) {
 	}
 
 	// 7. 环绕星尘纱幔
-	haloBase := 340.0
+	haloBase := 400.0
 	if s.isWidget {
 		haloBase = 140.0
 	}
@@ -1228,7 +1230,7 @@ func (s *treeScene) createTree(withSound bool) {
 		}
 		s.haloParticles = append(s.haloParticles, haloParticle{
 			angle:   randRange(0, math.Pi*2),
-			r:       hNorm*baseR*randRange(1.08, 1.48) + randRange(18, 45),
+			r:       canopyR(hNorm)*randRange(1.08, 1.48) + randRange(18, 45),
 			y:       topY - 14.0 + hNorm*(botY-topY+34.0),
 			speed:   randRange(0.002, 0.007) * dir,
 			bobAmp:  randRange(4, 15),
@@ -1263,16 +1265,16 @@ func (s *treeScene) createTree(withSound bool) {
 	}
 
 	// 9. 底座多层次全息星环粒子 + 涟漪 + 湖雾
-	runeBase := 108.0
+	runeBase := 124.0
 	if s.isWidget {
-		runeBase = 64.0
+		runeBase = 72.0
 	}
 	runeCount := int(math.Round(runeBase * bScale))
 	for i := 0; i < runeCount; i++ {
 		layer := i % 2
-		rad, spd, sz := 246.0, -0.0021, 5.2
+		rad, spd, sz := 0.984*baseR, -0.0021, 5.2
 		if layer == 0 {
-			rad, spd, sz = 158.0, 0.0032, 4.4
+			rad, spd, sz = 0.632*baseR, 0.0032, 4.4
 		}
 		s.baseRunes = append(s.baseRunes, baseRune{
 			radius: rad,
@@ -1284,9 +1286,9 @@ func (s *treeScene) createTree(withSound bool) {
 		})
 	}
 
-	ripBase := 260.0
+	ripBase := 300.0
 	if s.isWidget {
-		ripBase = 125.0
+		ripBase = 140.0
 	}
 	ripCount := int(math.Round(ripBase * bScale))
 	for i := 0; i < ripCount; i++ {
@@ -1296,7 +1298,7 @@ func (s *treeScene) createTree(withSound bool) {
 			dir = 1.0
 		}
 		s.groundRipples = append(s.groundRipples, groundRipple{
-			radius: 128.0 + float64(ring)*74.0 + randRange(-12, 12),
+			radius: baseR*(0.512+0.296*float64(ring)) + randRange(-12, 12),
 			angle:  randRange(0, math.Pi*2),
 			speed:  dir * randRange(0.0014, 0.0042),
 			size:   randRange(2.8, 6.2),
@@ -1313,7 +1315,7 @@ func (s *treeScene) createTree(withSound bool) {
 			}
 			s.lakeMist = append(s.lakeMist, lakeMist{
 				angle:  float64(i)/float64(max(1, mistCount))*math.Pi*2 + randRange(-0.2, 0.2),
-				radius: randRange(80, 360),
+				radius: randRange(0.32, 1.44) * baseR,
 				y:      floorY - randRange(-10, 26),
 				speed:  randRange(0.0008, 0.0024) * dir,
 				size:   randRange(85, 175),
@@ -1582,13 +1584,13 @@ var gatherCamKeys = [...]struct {
 	t float64
 	gatherCam
 }{
-	{0, gatherCam{2.10, 170, -0.20, 1.0}},
-	{gatherPrelude, gatherCam{1.95, 160, -0.20, 1.3}},
-	{gatherPrelude + stairClimbDur*0.55, gatherCam{1.45, 60, -0.12, 2.4}},
-	{waveEndAt, gatherCam{1.12, -40, -0.04, 2.5}},
-	{shatterAt, gatherCam{1.22, -40, -0.04, 1.2}},
-	{shatterAt + 0.16, gatherCam{1.08, -20, -0.02, 0.5}},
-	{implodeAt, gatherCam{1.30, 0, 0, 0.25}},
+	{0, gatherCam{2.00, 190, -0.20, 1.0}},
+	{gatherPrelude, gatherCam{1.86, 180, -0.20, 1.3}},
+	{gatherPrelude + stairClimbDur*0.55, gatherCam{1.36, 82, -0.12, 2.4}},
+	{waveEndAt, gatherCam{1.12, -43, -0.04, 2.5}},
+	{shatterAt, gatherCam{1.22, -43, -0.04, 1.2}},
+	{shatterAt + 0.16, gatherCam{1.08, -22, -0.02, 0.5}},
+	{implodeAt, gatherCam{1.22, 0, 0, 0.25}},
 	{starIgnition - 0.08, gatherCam{0.93, 0, 0, 0.3}},
 	{starIgnition + 0.14, gatherCam{1.05, 0, 0, 0.4}},
 	{starIgnition + 0.9, gatherCam{1, 0, 0, 1}},
@@ -1638,6 +1640,10 @@ func easeOutBack(u, overshoot float64) float64 {
 	return 1 + (overshoot+1)*v*v*v + overshoot*v*v
 }
 
+func canopyR(hNorm float64) float64 {
+	return baseR * hNorm * (1 + canopyBulge*(1-hNorm))
+}
+
 func stairCyl(prog, offsetA, offsetR, offsetY float64) (ang, r, y float64) {
 	clamped := clampFloat(prog, 0, 1)
 	ang = clamped*stairTurns*math.Pi*2 + offsetA
@@ -1655,8 +1661,9 @@ func ribbonCyl(strand int, hNorm float64) (ang, r, y float64) {
 	// Three interwoven strands follow the same helix.
 	braid := hNorm*math.Pi*12 + float64(strand)*math.Pi*2/3
 	ang = hNorm*math.Pi*2*4.15 + 0.06*math.Sin(braid)
-	r = (hNorm*baseR*1.10 + 9.0) + math.Sin(braid)*7.0
-	y = topY + 8.0 + hNorm*(botY-topY-6.0) + math.Cos(braid)*(4+7*hNorm)
+	h := hNorm * ribbonReach
+	r = (canopyR(h)*1.10 + 9.0) + math.Sin(braid)*7.0
+	y = topY + 8.0 + h*(botY-topY-6.0) + math.Cos(braid)*(4+7*hNorm)
 	return ang, r, y
 }
 
@@ -2474,7 +2481,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				}
 				s.musicWaves = append(s.musicWaves, musicWave{
 					radius: 48,
-					maxR:   335,
+					maxR:   1.34 * baseR,
 					alpha:  0.46 * strength,
 					color:  wCol,
 				})
@@ -2514,7 +2521,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	s.updateCameraGesture(dt, ox, oy, w, h)
 
 	cx := ox + w*0.5
-	cy := oy + h*0.48
+	cy := oy + h*0.49
 	fov := min(w, h) * 1.04
 	glowMode := blendAdditive
 	s.widgetVivid = 0
@@ -2677,18 +2684,18 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		if s.isWidget {
 			if !s.lightBgBoost {
 				if sx, sy, sc, _, _, ok := s.project(0, 36, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
-					s.pushQuad(float32(sx), float32(sy), float32(182*sc), float32(256*sc), vis.widgetShade, vis.widgetShadeA*0.28*float32(formFade), spriteSoftDisc, 0, blendNormal)
+					s.pushQuad(float32(sx), float32(sy), float32(0.78*baseR*sc), float32(0.43*treeH*sc), vis.widgetShade, vis.widgetShadeA*0.28*float32(formFade), spriteSoftDisc, 0, blendNormal)
 				}
 			} else {
-				coneVeils := [4]struct{ y, rx, ry, a float64 }{
-					{topY + 125, 62, 85, 0.14},
-					{topY + 255, 118, 105, 0.15},
-					{topY + 395, 168, 115, 0.14},
-					{botY - 55, 205, 95, 0.12},
+				coneVeils := [4]struct{ h, wide, ry, a float64 }{
+					{0.21, 1.17, 92, 0.14},
+					{0.43, 1.09, 114, 0.15},
+					{0.67, 1.00, 125, 0.14},
+					{0.91, 0.90, 103, 0.12},
 				}
 				for _, cv := range coneVeils {
-					if sx, sy, sc, _, _, ok := s.project(0, cv.y, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
-						s.pushQuad(float32(sx), float32(sy), float32(cv.rx*sc), float32(cv.ry*sc), vis.mist, float32(cv.a*formFade*(1-eco*0.2)), spriteSoftDisc, 0, glowMode)
+					if sx, sy, sc, _, _, ok := s.project(0, topY+cv.h*(botY-topY), 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
+						s.pushQuad(float32(sx), float32(sy), float32(canopyR(cv.h)*cv.wide*sc), float32(cv.ry*sc), vis.mist, float32(cv.a*formFade*(1-eco*0.2)), spriteSoftDisc, 0, glowMode)
 					}
 				}
 			}
@@ -2697,9 +2704,9 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		beatBoost := 1.0 + s.musicPulse*0.24
 		breathe := (1.0 + math.Sin(s.time*1.1)*0.06) * (1.0 + s.musicPulse*0.09)
 		spineLayers := [3]struct{ y, r, a float64 }{
-			{topY + 90, 105, 0.12},
-			{10, 195, 0.15},
-			{botY - 75, 255, 0.14},
+			{topY + 0.15*treeH, 0.46 * baseR, 0.12},
+			{10, 0.84 * baseR, 0.15},
+			{botY - 0.13*treeH, 1.04 * baseR, 0.14},
 		}
 		wBoost := 1.0
 		if s.isWidget {
@@ -2719,7 +2726,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		if sx, sy, sc, _, _, ok := s.project(0, floorY, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
 			perspY := clampFloat(0.16+math.Abs(sinX)*0.56, 0.16, 0.56)
 			basePulse := (0.96 + 0.04*math.Sin(s.time*1.4)) * (1.0 + s.musicPulse*0.07)
-			baseRad := float32(305 * sc * basePulse)
+			baseRad := float32(1.22 * baseR * sc * basePulse)
 			discA := 0.20
 			innerA := 0.22
 			outerA := 0.15
@@ -2728,11 +2735,11 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			}
 			s.pushQuad(float32(sx), float32(sy), baseRad, baseRad*float32(perspY), vis.ring, float32(discA*beatBoost*stageFade*(0.5+0.5*formFade)*igniteGlow*(1-eco*0.2)), spriteSoftDisc, 0, glowMode)
 
-			innerR := float32(162 * sc * (0.98 + 0.02*math.Sin(s.time*1.8) + s.musicPulse*0.045))
+			innerR := float32(0.65 * baseR * sc * (0.98 + 0.02*math.Sin(s.time*1.8) + s.musicPulse*0.045))
 			s.pushQuad(float32(sx), float32(sy), innerR, innerR*float32(perspY), vis.ring, float32(innerA*beatBoost*stageFade*igniteGlow*(1-eco*0.25)), spriteRing, 0, glowMode)
 
 			if eco < 0.85 {
-				outerR := float32(250 * sc * (0.98 + 0.02*math.Cos(s.time*1.2) + s.musicPulse*0.03))
+				outerR := float32(baseR * sc * (0.98 + 0.02*math.Cos(s.time*1.2) + s.musicPulse*0.03))
 				s.pushQuad(float32(sx), float32(sy), outerR, outerR*float32(perspY), vis.mist, float32(outerA*beatBoost*stageFade*igniteGlow*(1-eco*0.3)), spriteRing, 0, glowMode)
 			}
 
@@ -2740,7 +2747,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			if eco < 0.75 && s.assembleTime < starIgnition+1.4 {
 				mFade := smoothStep01((s.assembleTime-0.1)/0.6) * (1.0 - smoothStep01((s.assembleTime-(starIgnition-0.2))/1.5))
 				if mFade > 0.01 {
-					mRad := float32(265 * sc * (0.92 + 0.08*mFade))
+					mRad := float32(1.06 * baseR * sc * (0.92 + 0.08*mFade))
 					s.pushQuad(float32(sx), float32(sy), mRad, mRad*float32(perspY), vis.star[1], float32(0.30*mFade), spriteMandala, float32(s.time*0.55), glowMode)
 					s.pushQuad(float32(sx), float32(sy), mRad*0.68, mRad*0.68*float32(perspY), vis.ring, float32(0.25*mFade), spriteMandala, float32(-s.time*0.90), glowMode)
 				}
@@ -3354,7 +3361,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			if !s.lakeRinged && s.assembleTime >= starIgnition+igniteSweepDur*0.85 {
 				s.lakeRinged = true
 				if s.assembleTime < starIgnition+igniteSweepDur+1.0 {
-					s.musicWaves = append(s.musicWaves, musicWave{radius: 70, maxR: 560, alpha: 1.1, color: vis.star[1]})
+					s.musicWaves = append(s.musicWaves, musicWave{radius: 70, maxR: 2.24 * baseR, alpha: 1.1, color: vis.star[1]})
 				}
 			}
 			fadeIn := smoothStep01((s.assembleTime - starIgnition) / 0.10)
@@ -3592,7 +3599,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			}
 			s.postVals.
 				Float(s.uPostGain, float32(gain)).
-				Float(s.uPostReach, float32(0.46*s.viewZoom/0.76)).
+				Float(s.uPostReach, float32(0.53*s.viewZoom/0.76)).
 				Float(s.uPostDim, float32(dim)).
 				Float(s.uPostFlash, float32(flash)).
 				Vec2(s.uPostCenter, float32(starX), float32(starY)).
