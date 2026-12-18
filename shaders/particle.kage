@@ -1,12 +1,12 @@
 package main
 
-// 单次 GPU Instanced Draw 绘制全部 10 种粒子/光晕/法阵形态：
+// 单次 GPU Instanced Draw 绘制全部 11 种粒子/光晕/法阵形态：
 // instanceData(0..2) = rgb
 // instanceData(3)    = alpha
-// instanceData(4)    = kind (0=glow, 1=flare, 2=bokeh, 3=snowflake, 4=softdisc, 5=ring, 6=anamorphic, 7=streak, 8=mandala, 9=thread)
+// instanceData(4)    = kind (0=glow, 1=flare, 2=bokeh, 3=snowflake, 4=softdisc, 5=ring, 6=anamorphic, 7=streak, 8=mandala, 9=thread, 10=shard)
 // instanceData(5)    = rotation (radians)
 // instanceData(6)    = blendMode (0=真加法发光, 1=透明挂件高亮发光, 2=普通预乘遮罩)
-// instanceData(7)    = extra (挂件: 0.0..0.49=深底发光, 0.5..1.0=浅色/白底宝石高对比模式；主窗口加法发光: 0..1 高密度处保色饱和而非叠白)
+// instanceData(7)    = extra (挂件: 0.0..0.49=深底发光, 0.5..1.0=浅色/白底宝石高对比模式；主窗口加法发光: 0..1 高密度处保色饱和而非叠白；thread: 0..1 线宽加粗)
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	sz := rectSize()
@@ -25,9 +25,10 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		p = vec2(p.x*cs-p.y*sn, p.x*sn+p.y*cs)
 	}
 
-	if kind > 8.5 {
+	if kind > 8.5 && kind < 9.5 {
 		// Projected gold thread. Taper the ends over one pixel to avoid seams.
 		q := abs(p)*sz.x*0.5
+		q.y /= 1.0+extra*3.0
 		mask := 1.0-smoothstep(sz.x*0.5-5.6, sz.x*0.5-4.4, q.x)
 		core := exp(-q.y*q.y*2.5)
 		glow := exp(-q.y*q.y*0.18)
@@ -126,6 +127,13 @@ func Fragment(dst vec4, pos vec2) vec4 {
 			shape := clamp(filament+tip, 0.0, 1.0)
 			cov = clamp(shape*alpha*1.12, 0.0, 0.95)
 			col = mix(deepRGB, brightRGB, clamp(tip*0.75+head*0.35, 0.0, 1.0))
+		} else if kind > 9.5 {
+			// 10: shard — 白底细长晶体碎片
+			d := abs(p.x)/0.36 + abs(p.y)/0.96
+			body := 1.0 - smoothstep(0.84, 1.0, d)
+			ridge := exp(-p.x*p.x*90.0) * (1.0 - smoothstep(0.5, 0.95, abs(p.y)))
+			cov = clamp(body*alpha*1.1, 0.0, 0.95)
+			col = mix(deepRGB, brightRGB, clamp(0.25+0.4*smoothstep(-0.02, 0.02, p.x)+ridge*0.6, 0.0, 1.0))
 		} else {
 			// 8: mandala — 白底双层星芒符文法阵
 			ang := atan2(p.y, p.x)
@@ -247,6 +255,16 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		intensity = clamp(shape, 0.0, 1.35) * alpha
 		whiteMix := clamp(tipCore*0.88+filament*0.52, 0.0, 1.0)
 		outRGB = mix(rgb, vec3(1.0), whiteMix) * intensity
+	} else if kind > 9.5 {
+		// 10: shard — 细长晶体碎片：四个明暗不同的切面 + 一道亮棱 + 亮边，外裹柔光
+		d := abs(p.x)/0.36 + abs(p.y)/0.96
+		body := 1.0 - smoothstep(0.84, 1.0, d)
+		facet := 0.34 + 0.36*smoothstep(-0.02, 0.02, p.x) + 0.22*smoothstep(-0.02, 0.02, p.x*p.y)
+		ridge := exp(-p.x*p.x*90.0) * (1.0 - smoothstep(0.5, 0.95, abs(p.y)))
+		rim := smoothstep(0.60, 0.88, d) * body
+		halo := exp(-dot(p, p)*3.0) * 0.20
+		intensity = clamp(body*facet+ridge*0.65+rim*0.40+halo, 0.0, 1.35) * alpha
+		outRGB = mix(rgb, vec3(1.0), clamp(ridge*0.75+rim*0.35, 0.0, 1.0)) * intensity
 	} else {
 		// 8: mandala — 奇异博士过程式金色星芒符文法阵（外环+24刻度符文+双反旋六芒星+内环辉光）
 		ang := atan2(p.y, p.x)

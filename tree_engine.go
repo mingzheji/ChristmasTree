@@ -39,6 +39,7 @@ const (
 	spriteStreak     float32 = 7
 	spriteMandala    float32 = 8
 	spriteThread     float32 = 9
+	spriteShard      float32 = 10
 
 	blendAdditive float32 = 0
 	blendWidget   float32 = 1
@@ -494,6 +495,9 @@ type treeParticle struct {
 	landFlash   float64
 	absorb      float64
 	landed      bool
+	needle      bool
+	hero        bool
+	debris      bool
 
 	psx, psy, pscale, pdepth, pcamZ float64
 	rsx, rsy, rscale                float64
@@ -624,12 +628,12 @@ type treeScene struct {
 	targetTiltX     float64
 	zoom            float64
 	viewZoom        float64
+	viewTilt        float64
+	viewLookY       float64
 	targetZoom      float64
 	zoomMin         float64
 	zoomMax         float64
 	defaultZoom     float64
-	viewTilt        float64
-	viewLookY       float64
 	sleigh          reindeerSleighState
 	starFlashed     bool
 	lakeRinged      bool
@@ -749,11 +753,11 @@ func newTreeScene(isWidget bool, initialTheme int, initialZoom float64, lightBgB
 		targetTiltX:      defaultTiltX,
 		zoom:             z,
 		viewZoom:         z,
+		viewTilt:         defaultTiltX,
 		targetZoom:       z,
 		zoomMin:          zMin,
 		zoomMax:          zMax,
 		defaultZoom:      defZ,
-		viewTilt:         defaultTiltX,
 		budgetScale:      1.0,
 		activeBudget:     1.0,
 		lastInteractAt:   now,
@@ -973,6 +977,9 @@ func (s *treeScene) createTree(withSound bool) {
 			hNorm:   hNorm,
 			size:    sz,
 			lumBias: lumBias,
+			needle:  !s.isWidget && radial > 0.86 && rand.Float64() < 0.5,
+			hero:    !s.isWidget && i%97 == 0,
+			debris:  i%5 == 0,
 			color:   pickRGB(t.leaves),
 			phase:   randRange(0, math.Pi*2),
 			twinkle: randRange(1.5, 3.6),
@@ -1024,6 +1031,7 @@ func (s *treeScene) createTree(withSound bool) {
 		angle := randRange(0, math.Pi*2)
 		s.treeParticles = append(s.treeParticles, treeParticle{
 			kind:    kindOrnament,
+			debris:  true,
 			tx:      math.Cos(angle) * r,
 			ty:      y + 6.0,
 			tz:      math.Sin(angle) * r,
@@ -2239,6 +2247,7 @@ func (s *treeScene) handlePointer(ev ui.InputEvent) bool {
 }
 
 func (s *treeScene) project(x, y, z, cosY, sinY, cosX, sinX, cx, cy, fov float64) (sx, sy, scale, depth, camZ float64, ok bool) {
+	y -= s.viewLookY
 	x1 := x*cosY - z*sinY
 	z1 := x*sinY + z*cosY
 	y2 := y*cosX - z1*sinX
@@ -2247,7 +2256,6 @@ func (s *treeScene) project(x, y, z, cosY, sinY, cosX, sinX, cx, cy, fov float64
 	camZ = 780.0 / s.viewZoom
 	depth = camZ + z2
 	if depth <= 55.0 {
-	y -= s.viewLookY
 		return 0, 0, 0, 0, 0, false
 	}
 	scale = fov / depth
@@ -2325,9 +2333,9 @@ func (s *treeScene) pushRibbonThread(idx int, color rgb3, opacity float64) {
 	}
 	// The shader uses five pixels beyond each end for the soft edge.
 	r := float32(length*0.5 + 5)
-	a := min(1.0, opacity*min(p.visAlpha, prev.visAlpha))
-	s.pushQuad(float32((p.psx+prev.psx)*0.5), float32((p.psy+prev.psy)*0.5),
-		r, r, color, float32(a), spriteThread, float32(-math.Atan2(dy, dx)), blendAdditive)
+	a := min(1.0, 1.25*opacity*min(p.visAlpha, prev.visAlpha))
+	s.pushQuadExtra(float32((p.psx+prev.psx)*0.5), float32((p.psy+prev.psy)*0.5),
+		r, r, color, float32(a), spriteThread, float32(-math.Atan2(dy, dx)), blendAdditive, 0.33)
 }
 
 func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
@@ -3110,6 +3118,28 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		} else if isSoftBokeh {
 			sp = spriteBokeh
 		}
+		if !s.scattered {
+			grain := math.Mod(p.phase*7.3, 1)
+			tumble := float32(p.phase*3 + s.time*(0.6+2.0*grain))
+			switch {
+			case gf.shatter > 0.04 && p.debris:
+				grow := 2.0 + 3.4*grain*grain
+				if p.kind == kindOrnament {
+					grow = 2.6
+				}
+				sp, rot = spriteShard, tumble
+				sz *= 1 + (grow-1)*min(1.0, gf.shatter*4)
+			case gf.shatter > 0:
+				sz *= 1 + 0.8*gf.shatter
+			case p.hero && !p.landed:
+				sp, rot = spriteShard, tumble
+				sz *= 4.5
+			case p.needle && p.landed && p.landFlash < 0.5 && sp == spriteGlow:
+				out := p.psx - cx
+				sp, rot = spriteShard, float32(math.Pi/2-math.Atan2(0.45*math.Abs(out)+2, out)+(grain-0.5)*1.1)
+				sz *= (1.15 + 0.7*min(1.0, math.Abs(out)/(46*p.pscale))) * (0.8 + 0.5*grain)
+			}
+		}
 
 		baseAlpha := 0.88
 		switch p.kind {
@@ -3194,6 +3224,12 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			glintH := float32(max(2.0, sz*0.58))
 			s.pushQuad(float32(p.psx), float32(p.psy), glintW, glintH, col, float32(a*0.36), spriteAnamorphic, 0, glowMode)
 		}
+		// 挂饰轮流亮起大颗的四芒星
+		if eco < 0.65 && p.kind == kindOrnament && p.landed && !isFar && twinkle > 0.86 && p.visAlpha > 0.9 && !s.useLightPalette() {
+			k := (twinkle - 0.86) / 0.14
+			sparkR := float32(sz * (1.9 + 1.7*k))
+			s.pushQuad(float32(p.psx), float32(p.psy), sparkR, sparkR, lerpRGB(col, whiteRGB, 0.45), float32(a*k*0.7), spriteFlare, float32(p.phase), glowMode)
+		}
 	}
 
 	// 丝带光笔：三股笔尖沿丝带轨迹随波前自下而上画出
@@ -3209,6 +3245,19 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				tipR := float32((11 + 3*math.Sin(s.time*9+float64(strand)*2.1)) * sc)
 				s.pushQuadExtra(float32(sx), float32(sy), tipR*2.4, tipR*2.4, vis.ring, float32(0.30*tipA), spriteSoftDisc, 0, glowMode, tipExtra)
 				s.pushQuadExtra(float32(sx), float32(sy), tipR, tipR, vis.star[1], float32(0.9*tipA), spriteFlare, float32(s.time*1.3), glowMode, tipExtra)
+			}
+		}
+		// 彗星头：一颗看得清的大光球带着拖尾沿丝带绕树而上
+		for k := 9; k >= 0; k-- {
+			fade := 1 - float64(k)/10
+			ang, rad, y := ribbonCyl(0, 1-max(0.0, gf.waveS-float64(k)*0.0055))
+			if sx, sy, sc, _, _, ok := s.project(math.Cos(ang)*rad, y, math.Sin(ang)*rad, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
+				tailR := float32((7 + 15*fade) * sc)
+				s.pushQuadExtra(float32(sx), float32(sy), tailR, tailR, lerpRGB(vis.ring, vis.star[1], float32(fade)), float32(0.55*fade*fade*tipA), spriteGlow, 0, glowMode, tipExtra)
+				if k == 0 {
+					s.pushQuadExtra(float32(sx), float32(sy), tailR*2.6, tailR*2.6, vis.ring, float32(0.34*tipA), spriteSoftDisc, 0, glowMode, tipExtra)
+					s.pushQuadExtra(float32(sx), float32(sy), tailR*1.9, tailR*1.9, vis.star[0], float32(0.95*tipA), spriteFlare, 0, glowMode, tipExtra)
+				}
 			}
 		}
 	}
