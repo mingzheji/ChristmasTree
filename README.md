@@ -11,6 +11,7 @@ A lightweight, cross-platform **pure Go native GPU** 3D particle Christmas tree 
   - 5 dream themes (`流金梦境`, `午夜蓝星`, `极光幻境`, `玫瑰星海`, `月光森境`), aurora curtains, snowy peaks and moonlight reflected on a frozen lake.
   - Hold the right mouse button and swipe up to scatter the tree into a field of drifting particles. Swipe down to bring it back.
   - Cinematic assembly: drifting stardust fills the screen, a vortex draws it into three braided streams that climb ever faster, the topper gathers itself for a beat, then the Bethlehem star ignites and a wave of light sweeps down the tree. Particles flash as they land and cool from white gold to their theme color, under a full-screen bloom in the main window.
+  - Staged entrances and a scene that answers: the three ribbons are drawn from the ground up like pens of light, the ornaments ride into the star and burst out of it as meteors when it ignites; the stream and the flash mirror on the frozen lake, the shockwave pushes the snow aside, and the camera pulls back before a slow push-in.
 - **Pure Go Synthesized Audio**:
   - Four-part particle-to-tree assembly sound effect (low drone and rising stardust vortex + Lydian harp arpeggio accelerating with the vortex + a beat of near silence before ignition + crystalline star chime chord with a descending arpeggio).
   - Stereo panning follows the spiral. The star lights up on the bass and bell chord. Music box notes light up the canopy by pitch.
