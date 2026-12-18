@@ -25,15 +25,16 @@ const (
 
 // AppState 窗口与挂件共享状态。
 type AppState struct {
-	Mode         AppMode `json:"mode"`
-	ClickThrough bool    `json:"clickThrough"`
-	AlwaysOnTop  bool    `json:"alwaysOnTop"`
-	LightBgBoost bool    `json:"lightBgBoost"`
-	ThemeIdx     int     `json:"themeIdx"`
-	MusicTrack   int     `json:"musicTrack"`
-	WidgetScale  float64 `json:"widgetScale"`
-	TreeZoom     float64 `json:"treeZoom"`
-	DisplayScale float64 `json:"displayScale"`
+	Mode           AppMode `json:"mode"`
+	ClickThrough   bool    `json:"clickThrough"`
+	AlwaysOnTop    bool    `json:"alwaysOnTop"`
+	LightBgBoost   bool    `json:"lightBgBoost"`
+	CrystalNeedles bool    `json:"crystalNeedles"`
+	ThemeIdx       int     `json:"themeIdx"`
+	MusicTrack     int     `json:"musicTrack"`
+	WidgetScale    float64 `json:"widgetScale"`
+	TreeZoom       float64 `json:"treeZoom"`
+	DisplayScale   float64 `json:"displayScale"`
 }
 
 const (
@@ -56,6 +57,7 @@ type widgetPrefs struct {
 	WidgetScale        float64 `json:"widgetScale"`
 	TreeZoom           float64 `json:"treeZoom"`
 	LightBgBoost       bool    `json:"lightBgBoost"`
+	PlainNeedles       bool    `json:"plainNeedles"`
 	ThemeIdx           int     `json:"themeIdx"`
 	MusicTrack         int     `json:"musicTrack"`
 	DisplayID          int64   `json:"displayId"`
@@ -89,12 +91,13 @@ type AppController struct {
 func newAppController() *AppController {
 	return &AppController{
 		state: AppState{
-			Mode:         ModeMain,
-			ClickThrough: false,
-			AlwaysOnTop:  true,
-			WidgetScale:  1.0,
-			TreeZoom:     0,
-			DisplayScale: 1.0,
+			Mode:           ModeMain,
+			ClickThrough:   false,
+			AlwaysOnTop:    true,
+			CrystalNeedles: true,
+			WidgetScale:    1.0,
+			TreeZoom:       0,
+			DisplayScale:   1.0,
 		},
 		prefs: widgetPrefs{
 			WidgetScale: 1.0,
@@ -258,6 +261,7 @@ func (c *AppController) loadPrefs() {
 	c.state.WidgetScale = p.WidgetScale
 	c.state.TreeZoom = p.TreeZoom
 	c.state.LightBgBoost = p.LightBgBoost
+	c.state.CrystalNeedles = !p.PlainNeedles
 	c.state.ThemeIdx = p.ThemeIdx
 	c.state.MusicTrack = p.MusicTrack
 	c.mu.Unlock()
@@ -798,6 +802,14 @@ func (c *AppController) SetThemeIdx(idx int) {
 	c.mu.Lock()
 	c.state.ThemeIdx = idx
 	c.prefs.ThemeIdx = idx
+	c.mu.Unlock()
+	c.scheduleSavePrefs()
+}
+
+func (c *AppController) SetCrystalNeedles(enabled bool) {
+	c.mu.Lock()
+	c.state.CrystalNeedles = enabled
+	c.prefs.PlainNeedles = !enabled
 	c.mu.Unlock()
 	c.scheduleSavePrefs()
 }

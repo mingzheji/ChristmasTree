@@ -30,6 +30,7 @@ A lightweight, cross-platform **pure Go native GPU** 3D particle Christmas tree 
 | `S` | Toggle Assembly Sound Effect |
 | `M` | Toggle Christmas Music Box |
 | `N` | Play the next music box track |
+| `X` | Toggle crystal needles (crystals or round stardust at the branch tips of the resting tree; the choice is remembered) |
 | `Space` | Pause / Resume |
 | `H` | Hide the controls and title. Press again or hover in the upper right and click to restore them. |
 | `F` / `Esc` | Toggle / Exit Fullscreen |

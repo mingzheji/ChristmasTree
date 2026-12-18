@@ -439,6 +439,69 @@ func TestAssemblyResizeAndClimb(t *testing.T) {
 	}
 }
 
+func TestCrystalNeedlesToggle(t *testing.T) {
+	ctrl := newAppController()
+	defer ctrl.sound.StopAll()
+	mv := newMainViewState(ctrl)
+	mv.scene.paused = true
+	mv.scene.assembleTime = gatherDoneAt + 2
+	tr := ui.NewTester(mv.view, 1200, 780)
+	shards := func() int {
+		tr.Frame()
+		n := 0
+		for i := 0; i < len(mv.scene.instData); i += instanceStride {
+			if mv.scene.instData[i+4] == spriteShard {
+				n++
+			}
+		}
+		return n
+	}
+
+	// 1. 默认开启：静止的树上枝梢松针是晶体
+	if !mv.scene.crystalNeedles || !ctrl.GetState().CrystalNeedles {
+		t.Fatal("crystal needles should be on by default")
+	}
+	if shards() == 0 {
+		t.Fatal("expected crystal needles on the resting tree while the switch is on")
+	}
+
+	// 2. 面板按钮关闭后，静止的树不再有晶体，并记入偏好
+	if err := tr.Click("晶体松针：开"); err != nil {
+		t.Fatalf("click 晶体松针：开 failed: %v", err)
+	}
+	if mv.scene.crystalNeedles || ctrl.GetState().CrystalNeedles || !ctrl.prefs.PlainNeedles {
+		t.Fatal("expected the switch to turn crystal needles off and remember it")
+	}
+	if n := shards(); n != 0 {
+		t.Fatalf("expected no crystals on the resting tree while the switch is off, got %d", n)
+	}
+	if !tr.HasText("晶体松针：关") {
+		t.Fatal("expected the switch to show its off state")
+	}
+
+	// 3. 汇聚动画里炸开的晶体碎片不受开关影响
+	mv.scene.assembleTime = implodeAt - 0.05
+	if shards() == 0 {
+		t.Fatal("the shatter should keep its crystal shards while the switch is off")
+	}
+
+	// 4. 快捷键 X 重新开启
+	mv.scene.assembleTime = gatherDoneAt + 2
+	tr.Key(0, ui.KeyX)
+	if !mv.scene.crystalNeedles || !ctrl.GetState().CrystalNeedles || ctrl.prefs.PlainNeedles || shards() == 0 {
+		t.Fatal("expected X to turn crystal needles back on")
+	}
+
+	// 5. 关闭的选择在下次打开主窗口时保持
+	ctrl.SetCrystalNeedles(false)
+	if again := newMainViewState(ctrl); again.scene.crystalNeedles {
+		t.Fatal("a new main window should start with the remembered choice")
+	}
+	if widget := newTreeScene(true, 0, 0, false, nil); !widget.crystalNeedles {
+		t.Fatal("scenes default to crystal needles on")
+	}
+}
+
 func TestTreeShattersAndSnapsBack(t *testing.T) {
 	if !(waveEndAt < shatterAt && shatterAt < implodeAt && implodeAt < starIgnition) {
 		t.Fatal("the tree must form, shatter, hang and implode before the star ignites")

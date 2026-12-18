@@ -605,6 +605,7 @@ type treeScene struct {
 	gatherFromTree   bool
 	clickThrough     bool
 	lightBgBoost     bool
+	crystalNeedles   bool
 	widgetHovered    bool
 	forceShaders     bool
 
@@ -749,6 +750,7 @@ func newTreeScene(isWidget bool, initialTheme int, initialZoom float64, lightBgB
 		rotSpeed:         1.0,
 		snowCount:        snow,
 		lightBgBoost:     lightBgBoost,
+		crystalNeedles:   true,
 		tiltX:            defaultTiltX,
 		targetTiltX:      defaultTiltX,
 		zoom:             z,
@@ -3137,7 +3139,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			case p.hero && !p.landed:
 				sp, rot = spriteShard, tumble
 				sz *= 4.5
-			case p.needle && p.landed && p.landFlash < 0.5 && sp == spriteGlow:
+			case p.needle && s.crystalNeedles && p.landed && p.landFlash < 0.5 && sp == spriteGlow:
 				out := p.psx - cx
 				sp, rot = spriteShard, float32(math.Pi/2-math.Atan2(0.45*math.Abs(out)+2, out)+(grain-0.5)*1.1)
 				sz *= (1.15 + 0.7*min(1.0, math.Abs(out)/(46*p.pscale))) * (0.8 + 0.5*grain)

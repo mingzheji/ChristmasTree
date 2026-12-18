@@ -44,6 +44,7 @@ func newMainViewState(ctrl *AppController) *mainViewState {
 		hudOpen: true,
 	}
 	mv.scene = newTreeScene(false, st.ThemeIdx, st.TreeZoom, false, ctrl.sound)
+	mv.scene.crystalNeedles = st.CrystalNeedles
 	mv.scene.camGesture = ctrl.camGesture
 	mv.scene.onToast = mv.showToast
 	mv.scene.onZoomChange = func(z float64) {
@@ -124,6 +125,21 @@ func (m *mainViewState) registerShortcuts(c *ui.Context) {
 	c.OnWindowShortcut(0, ui.KeyG, func() {
 		m.toggleCameraGesture()
 	})
+	c.OnWindowShortcut(0, ui.KeyX, func() {
+		m.toggleCrystalNeedles()
+	})
+}
+
+func (m *mainViewState) toggleCrystalNeedles() {
+	on := !m.scene.crystalNeedles
+	m.scene.crystalNeedles = on
+	m.scene.markInteraction()
+	m.ctrl.SetCrystalNeedles(on)
+	if on {
+		m.showToast("晶体松针：已开启", false)
+	} else {
+		m.showToast("晶体松针：已关闭", false)
+	}
 }
 
 func (m *mainViewState) toggleCameraGesture() {
@@ -202,7 +218,16 @@ func (m *mainViewState) view(c *ui.Context) {
 					})
 
 					// 星尘动画
-					ui.Text(c, "星尘动画").FontSize(11).TextColor(colMutedText)
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+						ui.Text(c, "星尘动画").FontSize(11).TextColor(colMutedText)
+						crystalLabel := "晶体松针：关"
+						if m.scene.crystalNeedles {
+							crystalLabel = "晶体松针：开"
+						}
+						if chipButton(c, "btn-crystal", crystalLabel, m.scene.crystalNeedles, "树静止时枝梢的松针是否显示为晶体 (X)；汇聚动画里的晶体碎片不受影响") {
+							m.toggleCrystalNeedles()
+						}
+					})
 					ui.Row(c).FillWidth().Gap(7).Children(func() {
 						if hudButton(c, "btn-gather", "螺旋盘旋复原", !m.scene.scattered, "重播螺旋盘旋汇聚动画与音效 (R)") {
 							m.scene.replay()
@@ -625,6 +650,28 @@ func pillButton(c *ui.Context, key, label string, active bool, tip string) bool 
 	}
 	btn.Children(func() {
 		ui.Text(c, label).FontSize(12).TextColor(txtCol)
+	})
+	return btn.Clicked()
+}
+
+func chipButton(c *ui.Context, key, label string, active bool, tip string) bool {
+	btn := ui.ButtonBase(c.Key(key)).
+		Padding(2, 9).Radius(999).
+		Cursor(ui.CursorPointer).
+		Tooltip(tip)
+	if active {
+		btn.Gradient(colBtnActive1, colBtnActive2, 135).Border(1, colGoldBorder)
+	} else {
+		btn.Background(colBtnBg).Border(1, ui.RGBA(255, 255, 255, 0.12))
+	}
+	if btn.Hovered() {
+		btn.Border(1, ui.RGBA(255, 240, 200, 0.45))
+		if !active {
+			btn.Background(colBtnHover)
+		}
+	}
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(10.5).TextColor(colCreamText)
 	})
 	return btn.Clicked()
 }
