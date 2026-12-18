@@ -13,6 +13,10 @@ A lightweight, cross-platform **pure Go native GPU** 3D particle Christmas tree 
   - Cinematic assembly (about 5.5 s): on a black stage drifting stardust fills the screen, a vortex draws it into three braided streams that climb ever faster, the finished tree charges up and bursts into crystal shards that hang for a moment and rush back, then the Bethlehem star ignites, the scene lights up outwards from the star and a wave of light sweeps down the tree. Particles flash as they land and cool from white gold to their theme color, under a full-screen bloom in the main window.
   - Staged entrances and a scene that answers: a comet head leads the three ribbons up from the ground, the ornaments ride into the star and burst out of it as meteors when it ignites; the stream and the flash mirror on the frozen lake, and the shockwave pushes the snow aside.
   - Camera work: it opens low and close to the base, circles and pulls back as the tree grows, pushes into the shards as they hang, falls back as they return and settles after the ignition.
+- **Photo Ornaments & Snapshots**:
+  - Click "＋ 添加照片" (add photos) or drop image files on the window to hang them on the tree as instant-photo cards (up to 24; JPG / PNG / WebP / BMP / GIF). They turn with the tree, appear one by one as the wave of light sweeps down, and drift along when the tree becomes a nebula.
+  - Click a photo on the tree to open it, `←` / `→` to browse, `Delete` to take it off. A shrunk copy is kept in the app's data directory so the photos are back next launch; taking one off only deletes that copy, never the original. The desktop widget shows the same photos.
+  - "拍照留念" (snapshot) saves the current picture without the controls as a PNG in `ChristmasTree` under the system Pictures folder.
 - **Pure Go Synthesized Audio**:
   - Five-part particle-to-tree assembly sound effect (low drone and rising stardust vortex + Lydian harp arpeggio accelerating with the vortex + the thud and crackle of the burst + a quickening inrush as the shards return + crystalline star chime chord with a descending arpeggio).
   - Stereo panning follows the spiral. The star lights up on the bass and bell chord. Music box notes light up the canopy by pitch.
@@ -31,9 +35,11 @@ A lightweight, cross-platform **pure Go native GPU** 3D particle Christmas tree 
 | `M` | Toggle Christmas Music Box |
 | `N` | Play the next music box track |
 | `X` | Toggle crystal needles (crystals or round stardust at the branch tips of the resting tree; the choice is remembered) |
+| `P` | Snapshot: save the current picture as a PNG, without the controls |
+| `←` / `→` / `Delete` | With a photo open: previous / next / take it off the tree |
 | `Space` | Pause / Resume |
 | `H` | Hide the controls and title. Press again or hover in the upper right and click to restore them. |
-| `F` / `Esc` | Toggle / Exit Fullscreen |
+| `F` / `Esc` | Toggle / Exit Fullscreen (`Esc` first closes an open photo) |
 | `0` / Double-Click | Reset Camera Angle & Zoom |
 
 ## Build & Run

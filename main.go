@@ -77,6 +77,7 @@ type AppController struct {
 	quitting         bool
 
 	sound        *soundEngine
+	photos       *photoLibrary
 	camGesture   *cameraGestureController
 	topmostGuard *widgetTopmostGuard
 	mainWin      *mygo.Window
@@ -89,7 +90,7 @@ type AppController struct {
 }
 
 func newAppController() *AppController {
-	return &AppController{
+	c := &AppController{
 		state: AppState{
 			Mode:           ModeMain,
 			ClickThrough:   false,
@@ -103,8 +104,23 @@ func newAppController() *AppController {
 			WidgetScale: 1.0,
 		},
 		sound:        newSoundEngine(),
+		photos:       newPhotoLibrary(),
 		camGesture:   newCameraGestureController(),
 		topmostGuard: newWidgetTopmostGuard(),
+	}
+	c.photos.onChange = c.refreshPhotoViews
+	return c
+}
+
+func (c *AppController) refreshPhotoViews() {
+	c.mu.Lock()
+	mainWin, widgetWin := c.mainWin, c.widgetWin
+	c.mu.Unlock()
+	if mainWin != nil {
+		mainWin.Invalidate()
+	}
+	if widgetWin != nil {
+		widgetWin.Invalidate()
 	}
 }
 
@@ -1005,6 +1021,9 @@ func (c *AppController) handleDisplaysChanged() {
 
 func (c *AppController) setupWindowsAndTray() {
 	c.loadPrefs()
+	if c.prefsPath != "" {
+		go c.photos.load(filepath.Join(filepath.Dir(c.prefsPath), "photos"))
+	}
 	iconPNG := makeTrayIconPNG()
 
 	c.mu.Lock()

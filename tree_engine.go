@@ -682,6 +682,23 @@ type treeScene struct {
 	shockWaves     []shockWave
 	hand           handInteractState
 
+	photoLib     *photoLibrary
+	photoRev     uint64
+	photoSynced  bool
+	photoSeats   int
+	photoCards   []photoCard
+	photoOrder   []int
+	photoClock   float64
+	photoSize    float64
+	focusPhoto   *treePhoto
+	hoverPhoto   *treePhoto
+	focusAt      float64
+	focusDim     float64
+	shutterFlash float64
+	originX      float64
+	originY      float64
+	onPhotoFocus func()
+
 	// 零 GC 预分配排序缓冲与 GPU Instanced 顶点数据
 	renderIdx  []int
 	sortedIdx  []int
@@ -2142,7 +2159,7 @@ func (s *treeScene) handlePointer(ev ui.InputEvent) bool {
 			return false
 		}
 		s.markInteraction()
-		if ev.Clicks >= 2 {
+		if ev.Clicks >= 2 && s.focusPhoto == nil && s.photoAt(float64(ev.X), float64(ev.Y)) == nil {
 			s.resetView(false)
 			s.dragging = false
 			return true
@@ -2189,6 +2206,7 @@ func (s *treeScene) handlePointer(ev ui.InputEvent) bool {
 			s.applySoftTiltDelta(dy)
 			return true
 		}
+		s.setHoverPhoto(s.photoAt(float64(ev.X), float64(ev.Y)))
 		prob := 0.50
 		if s.isWidget {
 			prob = 0.30
@@ -2220,7 +2238,16 @@ func (s *treeScene) handlePointer(ev ui.InputEvent) bool {
 		}
 		if s.dragging {
 			if !ev.Canceled && math.Hypot(float64(ev.X-s.downX), float64(ev.Y-s.downY)) < 6 {
-				s.spawnSoftBloom(float64(ev.X), float64(ev.Y))
+				switch ph := s.photoAt(float64(ev.X), float64(ev.Y)); {
+				case s.focusPhoto != nil:
+					if s.photoClock-s.focusAt > 0.35 {
+						s.setFocusPhoto(nil)
+					}
+				case ph != nil:
+					s.setFocusPhoto(ph)
+				default:
+					s.spawnSoftBloom(float64(ev.X), float64(ev.Y))
+				}
 			}
 			s.dragging = false
 			return true
@@ -2347,6 +2374,31 @@ func (s *treeScene) pushRibbonThread(idx int, color rgb3, opacity float64) {
 		r, r, color, float32(a), spriteThread, float32(-math.Atan2(dy, dx)), blendAdditive, 0.33)
 }
 
+func (s *treeScene) drawInstances(p *ui.Painter, from, to int) {
+	if from >= to {
+		return
+	}
+	if s.forceShaders || p.Accelerated() {
+		particleShader.DrawInstances(p, shader.Instances{
+			Rects:  s.instRects[from:to],
+			Data:   s.instData[from*instanceStride : to*instanceStride],
+			Stride: instanceStride,
+		}, shader.Options{})
+		return
+	}
+	for i := from; i < to; i += 4 {
+		rc := s.instRects[i]
+		off := i * instanceStride
+		col := ui.RGBA(
+			uint8(clampFloat(float64(s.instData[off])*255, 0, 255)),
+			uint8(clampFloat(float64(s.instData[off+1])*255, 0, 255)),
+			uint8(clampFloat(float64(s.instData[off+2])*255, 0, 255)),
+			s.instData[off+3],
+		)
+		p.Fill(rc, col, rc.W*0.5)
+	}
+}
+
 func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	s.ensureSize(float64(r.W), float64(r.H))
 
@@ -2460,6 +2512,10 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	s.shatterPulse *= math.Exp(-5.0 * dt)
 	if s.shatterPulse < 0.004 {
 		s.shatterPulse = 0
+	}
+	s.shutterFlash *= math.Exp(-6.0 * dt)
+	if s.shutterFlash < 0.004 {
+		s.shutterFlash = 0
 	}
 
 	if s.audio != nil {
@@ -2671,6 +2727,8 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 
 	cosY, sinY := math.Cos(s.rotY), math.Sin(s.rotY)
 	cosX, sinX := math.Cos(s.viewTilt), math.Sin(s.viewTilt)
+	s.originX, s.originY = ox, oy
+	s.updatePhotoCards(dt, frameScale, cosY, sinY, cosX, sinX, cx, cy, fov)
 
 	// 树身核心辉光 + 底座三层全息星环 + 八音盒光波 + 礼盒接地柔光
 	if !s.scattered {
@@ -3018,6 +3076,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		starLight = smoothStep01((s.assembleTime - starIgnition) / 0.5)
 	}
 
+	photoSplit := len(s.instRects)
 	for _, idx := range s.renderIdx {
 		p := &s.treeParticles[idx]
 		waveDist := math.Abs(p.hNorm - breathWaveY)
@@ -3556,27 +3615,12 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	s.pushHandVisuals(dt, ox, oy, w, h, glowMode)
 
 	// 单次 GPU Instanced Draw 渲染全部粒子与光晕！（无 GPU 时走轻量化圆点回退）
-	if len(s.instRects) > 0 {
-		if s.forceShaders || p.Accelerated() {
-			particleShader.DrawInstances(p, shader.Instances{
-				Rects:  s.instRects,
-				Data:   s.instData,
-				Stride: instanceStride,
-			}, shader.Options{})
-		} else {
-			for i := 0; i < len(s.instRects); i += 4 {
-				rc := s.instRects[i]
-				off := i * instanceStride
-				col := ui.RGBA(
-					uint8(clampFloat(float64(s.instData[off])*255, 0, 255)),
-					uint8(clampFloat(float64(s.instData[off+1])*255, 0, 255)),
-					uint8(clampFloat(float64(s.instData[off+2])*255, 0, 255)),
-					s.instData[off+3],
-				)
-				p.Fill(rc, col, rc.W*0.5)
-			}
-		}
+	if !s.hasBackPhotos() {
+		photoSplit = 0
 	}
+	s.drawInstances(p, 0, photoSplit)
+	s.drawPhotoCards(p, false)
+	s.drawInstances(p, photoSplit, len(s.instRects))
 
 	// 主窗口全屏泛光：读取模糊后的画面叠加，蓄力时压暗四周，点亮瞬间在树顶星周围提亮
 	if !s.isWidget && (s.forceShaders || p.Accelerated()) {
@@ -3610,6 +3654,12 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 	}
 
+	s.drawPhotoCards(p, true)
+	s.drawPhotoFocus(p, r)
+	if s.shutterFlash > 0 {
+		p.Fill(r, ui.RGBA(255, 255, 255, float32(0.8*s.shutterFlash)), 0)
+	}
+
 	// 驱动下一帧渲染（挂件节能模式自动降帧到 30/36 FPS；暂停期间换色也平滑完成过渡）
 	if !s.paused {
 		if s.isWidget && s.ecoLevel > 0.85 {
@@ -3619,7 +3669,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		} else {
 			p.AnimationFrame()
 		}
-	} else if s.themeBlend < 1.0 {
+	} else if s.themeBlend < 1.0 || s.shutterFlash > 0 || s.photoAnimating() {
 		p.AnimationFrame()
 	}
 }

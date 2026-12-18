@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -32,6 +34,8 @@ type mainViewState struct {
 	win        *mygo.Window
 	scene      *treeScene
 	hudOpen    bool
+	snapBusy   bool
+	snapHide   bool
 	toastText  string
 	toastUntil time.Time
 	toastCyan  bool
@@ -45,6 +49,12 @@ func newMainViewState(ctrl *AppController) *mainViewState {
 	}
 	mv.scene = newTreeScene(false, st.ThemeIdx, st.TreeZoom, false, ctrl.sound)
 	mv.scene.crystalNeedles = st.CrystalNeedles
+	mv.scene.photoLib = ctrl.photos
+	mv.scene.onPhotoFocus = func() {
+		if mv.win != nil {
+			mv.win.Invalidate()
+		}
+	}
 	mv.scene.camGesture = ctrl.camGesture
 	mv.scene.onToast = mv.showToast
 	mv.scene.onZoomChange = func(z float64) {
@@ -90,6 +100,10 @@ func (m *mainViewState) registerShortcuts(c *ui.Context) {
 		go m.ctrl.ToggleMainFullscreen()
 	})
 	c.OnWindowShortcut(0, ui.KeyEscape, func() {
+		if m.scene.focusPhoto != nil {
+			m.scene.setFocusPhoto(nil)
+			return
+		}
 		go m.ctrl.ExitMainFullscreen()
 	})
 	c.OnWindowShortcut(0, ui.KeyC, func() {
@@ -128,6 +142,18 @@ func (m *mainViewState) registerShortcuts(c *ui.Context) {
 	c.OnWindowShortcut(0, ui.KeyX, func() {
 		m.toggleCrystalNeedles()
 	})
+	c.OnWindowShortcut(0, ui.KeyP, func() {
+		m.takeSnapshot()
+	})
+	c.OnWindowShortcut(0, ui.KeyLeft, func() {
+		m.scene.stepFocusPhoto(-1)
+	})
+	c.OnWindowShortcut(0, ui.KeyRight, func() {
+		m.scene.stepFocusPhoto(1)
+	})
+	c.OnWindowShortcut(0, ui.KeyDelete, func() {
+		m.removeFocusedPhoto()
+	})
 }
 
 func (m *mainViewState) toggleCrystalNeedles() {
@@ -151,6 +177,85 @@ func (m *mainViewState) toggleCameraGesture() {
 	go m.ctrl.camGesture.Start()
 }
 
+func (m *mainViewState) choosePhotos() {
+	if m.ctrl.photos.count() >= maxTreePhotos {
+		m.showToast(fmt.Sprintf("树上已经挂满 %d 张照片，先取下几张再添加", maxTreePhotos), false)
+		return
+	}
+	win := m.win
+	if win == nil {
+		return
+	}
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:      win,
+			Title:       "选择要挂上圣诞树的照片",
+			ButtonLabel: "挂上圣诞树",
+			Multiple:    true,
+			Filters:     []mygo.FileFilter{{Name: "照片", Extensions: []string{"jpg", "jpeg", "png", "webp", "bmp", "gif"}}},
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		win.Update(func() {
+			hangPhotos(m.ctrl, win, paths, m.showToast)
+		})
+	}()
+}
+
+func (m *mainViewState) removeFocusedPhoto() {
+	ph := m.scene.focusPhoto
+	if ph == nil {
+		return
+	}
+	m.scene.stepFocusPhoto(1)
+	if m.scene.focusPhoto == ph {
+		m.scene.setFocusPhoto(nil)
+	}
+	if m.ctrl.photos.remove(ph) {
+		m.showToast("已从树上取下这张照片", false)
+	}
+}
+
+func (m *mainViewState) takeSnapshot() {
+	win := m.win
+	if m.snapBusy || win == nil {
+		return
+	}
+	m.snapBusy, m.snapHide = true, true
+	m.scene.markInteraction()
+	win.Invalidate()
+	time.AfterFunc(220*time.Millisecond, func() {
+		path := ""
+		shot, err := captureWindowPNG(win)
+		if err == nil {
+			path, err = saveSnapshot(snapshotDir(), shot, time.Now())
+		}
+		win.Update(func() {
+			m.snapBusy, m.snapHide = false, false
+			if err != nil {
+				m.showToast("拍照没有成功："+err.Error(), false)
+				return
+			}
+			m.scene.shutterFlash = 1
+			dir := filepath.Dir(path)
+			m.showToast("已保存到 "+filepath.Join(filepath.Base(filepath.Dir(dir)), filepath.Base(dir), filepath.Base(path)), true)
+		})
+	})
+}
+
+func (m *mainViewState) openSnapshotFolder() {
+	if m.win == nil {
+		return
+	}
+	go func() {
+		dir := snapshotDir()
+		if err := os.MkdirAll(dir, 0o755); err == nil {
+			_ = mygo.Shell.OpenPath(dir)
+		}
+	}()
+}
+
 func (m *mainViewState) view(c *ui.Context) {
 	theme := *c.Theme()
 	theme.Accent = ui.Hex("#62ded1")
@@ -160,21 +265,32 @@ func (m *mainViewState) view(c *ui.Context) {
 	c.Root().Background(ui.Hex("#030612"))
 	m.registerShortcuts(c)
 
-	ui.Box(c).Fill().Children(func() {
+	root := ui.Box(c).Fill()
+	hangPhotos(m.ctrl, m.win, root.DroppedFiles(), m.showToast)
+	root.Children(func() {
 		// 底层全屏 3D 圣诞树画布（作为独立底层兄弟节点，绝不拦截上层按钮与滑块点击）
 		canvasBox := ui.Box(c.Key("main-canvas")).Absolute().Fill().
 			HandleInput(m.scene.handlePointer).
 			Draw(func(p *ui.Painter, r ui.Rect) {
 				m.scene.draw(p, r)
 			})
-		if m.scene.dragging {
+		if !canvasBox.Hovered() {
+			m.scene.setHoverPhoto(nil)
+		}
+		switch {
+		case m.scene.dragging:
 			canvasBox.Cursor(ui.CursorGrabbing)
-		} else {
+		case m.scene.hoverPhoto != nil || m.scene.focusPhoto != nil:
+			canvasBox.Cursor(ui.CursorPointer)
+		default:
 			canvasBox.Cursor(ui.CursorGrab)
 		}
 
 		// H hides the entire overlay. Hover the upper right corner to bring back the control.
 		ui.Row(c).Absolute().Top(18).Right(20).Gap(8).Children(func() {
+			if m.snapHide {
+				return
+			}
 			if m.hudOpen {
 				if pillButton(c, "btn-pin", "✦ 常驻桌面", false, "常驻桌面 (Alt+Shift+P) · 穿透 (Alt+Shift+T)") {
 					go m.ctrl.PinToDesktop()
@@ -199,7 +315,7 @@ func (m *mainViewState) view(c *ui.Context) {
 		})
 
 		// 3. 左侧控制面板 HUD（按 H 可收起）
-		if m.hudOpen {
+		if m.hudOpen && !m.snapHide && m.scene.focusPhoto == nil {
 			ui.Column(c).Absolute().Top(18).Left(20).Width(248).
 				Padding(18, 16).Radius(18).Gap(9).
 				Gradient(ui.RGBA(11, 28, 51, 0.93), ui.RGBA(5, 10, 26, 0.90), 160).
@@ -292,6 +408,20 @@ func (m *mainViewState) view(c *ui.Context) {
 					}
 
 					ui.Divider(c).Opacity(0.45)
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+						ui.Text(c, fmt.Sprintf("照片挂饰  ·  %d 张", m.ctrl.photos.count())).FontSize(11).TextColor(colMutedText)
+						if chipButton(c, "btn-snap-dir", "拍照文件夹", false, "打开“拍照留念”保存图片的文件夹") {
+							m.openSnapshotFolder()
+						}
+					})
+					ui.Row(c).FillWidth().Gap(7).Children(func() {
+						if hudButton(c, "btn-photo-add", "＋ 添加照片", false, fmt.Sprintf("选照片挂到圣诞树上，也可以把图片直接拖进窗口；点树上的照片可以放大（最多 %d 张）", maxTreePhotos)) {
+							m.choosePhotos()
+						}
+						if hudButton(c, "btn-snap", "拍照留念 (P)", m.snapBusy, "把当前画面存成一张图片，不带控制面板 (P)") {
+							m.takeSnapshot()
+						}
+					})
 					ui.Row(c).FillWidth().Gap(7).Children(func() {
 						camOn, camReady, camStatus, _ := m.ctrl.camGesture.Snapshot()
 						camLabel := "隔空手势：关"
@@ -366,21 +496,42 @@ func (m *mainViewState) view(c *ui.Context) {
 
 					ui.Text(c, "拖动旋转  ·  滚轮缩放  ·  右键绘制星轨").FontSize(11).TextColor(colMutedText)
 				})
-
+		}
+		if m.hudOpen {
 			ui.Column(c).Absolute().Bottom(18).Left(0).Right(0).AlignItems(ui.Center).PassThrough().Children(func() {
 				ui.Text(c, "MERRY CHRISTMAS").FontSize(18).FontWeight(300).LetterSpacing(7).TextColor(ui.RGBA(255, 232, 178, 0.90))
 			})
 		}
 
+		if idx, total := m.scene.focusIndex(); idx >= 0 && !m.snapHide {
+			ui.Row(c).Absolute().Bottom(54).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					if total > 1 && pillButton(c, "btn-photo-prev", "‹ 上一张", false, "上一张 (←)") {
+						m.scene.stepFocusPhoto(-1)
+					}
+					ui.Text(c, fmt.Sprintf("%d / %d", idx+1, total)).FontSize(12).TextColor(colCreamText)
+					if total > 1 && pillButton(c, "btn-photo-next", "下一张 ›", false, "下一张 (→)") {
+						m.scene.stepFocusPhoto(1)
+					}
+					if pillButton(c, "btn-photo-remove", "取下这张", false, "把这张照片从树上取下 (Delete)，不会动你电脑里的原始照片") {
+						m.removeFocusedPhoto()
+					}
+					if pillButton(c, "btn-photo-close", "关闭 (Esc)", false, "回到圣诞树 (Esc)") {
+						m.scene.setFocusPhoto(nil)
+					}
+				})
+			})
+		}
+
 		// 5. 轻量状态提示 Toast（PassThrough 不阻挡鼠标交互）
-		if m.toastText != "" && time.Now().Before(m.toastUntil) {
+		if !m.snapHide && m.toastText != "" && time.Now().Before(m.toastUntil) {
 			ui.Row(c).Absolute().Top(64).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
 				toastPill(c, m.toastText, m.toastCyan)
 			})
 		}
 
 		// 6. 右下角全息星尘手状态标签（仅开启摄像头手势时浮现，不挡交互）
-		if camOn, _, camStatus, _ := m.ctrl.camGesture.Snapshot(); camOn {
+		if camOn, _, camStatus, _ := m.ctrl.camGesture.Snapshot(); camOn && !m.snapHide {
 			label := camStatus
 			if label == "" {
 				label = "隔空手势运行中"
@@ -417,6 +568,12 @@ func newWidgetViewState(ctrl *AppController) *widgetViewState {
 	}
 	wv.scene = newTreeScene(true, st.ThemeIdx, st.TreeZoom, st.LightBgBoost, ctrl.sound)
 	wv.scene.clickThrough = st.ClickThrough
+	wv.scene.photoLib = ctrl.photos
+	wv.scene.onPhotoFocus = func() {
+		if wv.win != nil {
+			wv.win.Invalidate()
+		}
+	}
 	wv.scene.onToast = wv.showToast
 	wv.scene.onZoomChange = func(z float64) {
 		go ctrl.SetTreeZoom(z)
@@ -453,6 +610,9 @@ func (w *widgetViewState) triggerPulse(cyan bool) {
 }
 
 func (w *widgetViewState) registerShortcuts(c *ui.Context) {
+	c.OnWindowShortcut(0, ui.KeyEscape, func() {
+		w.scene.setFocusPhoto(nil)
+	})
 	c.OnWindowShortcut(0, ui.KeyC, func() {
 		w.scene.cycleTheme(true)
 	})
@@ -507,6 +667,7 @@ func (w *widgetViewState) view(c *ui.Context) {
 
 	hovered := root.Hovered()
 	w.scene.widgetHovered = hovered
+	hangPhotos(w.ctrl, w.win, root.DroppedFiles(), w.showToast)
 
 	root.Children(func() {
 		// 底层全透明 3D 圣诞树画布（独立兄弟层，绝不拦截顶部悬浮工具栏与取消穿透按钮）
@@ -515,9 +676,15 @@ func (w *widgetViewState) view(c *ui.Context) {
 			Draw(func(p *ui.Painter, r ui.Rect) {
 				w.scene.draw(p, r)
 			})
-		if w.scene.dragging {
+		if !canvasBox.Hovered() {
+			w.scene.setHoverPhoto(nil)
+		}
+		switch {
+		case w.scene.dragging:
 			canvasBox.Cursor(ui.CursorGrabbing)
-		} else {
+		case w.scene.hoverPhoto != nil || w.scene.focusPhoto != nil:
+			canvasBox.Cursor(ui.CursorPointer)
+		default:
 			canvasBox.Cursor(ui.CursorGrab)
 		}
 
