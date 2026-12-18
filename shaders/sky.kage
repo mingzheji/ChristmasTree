@@ -13,6 +13,7 @@ var (
 	Aurora2    vec4
 	Aurora3    vec4
 	MoonCol    vec3
+	Stage      vec4
 )
 
 // Continuous along each fold, with much finer striations across it.
@@ -121,6 +122,13 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		col += MoonCol*glint*0.32 + tint*0.16*exp(-water*145.0)
 		col = mix(col, BgBot, smoothstep(0.03, 0.25, water)*0.88)
 	}
+
+	// Stage = (星的位置 uv, 亮场半径, 黑场亮度)：汇聚时整片夜空压到近黑，
+	// 点亮后亮场带着一道亮边从树顶星向外扩开。
+	reach := length((uv-Stage.xy)*vec2(aspect, 1.0))
+	lit := 1.0-smoothstep(Stage.z-0.34, Stage.z, reach)
+	front := exp(-pow((reach-Stage.z+0.12)/0.085, 2.0))*smoothstep(0.0, 0.3, Stage.z)*(1.0-smoothstep(1.1, 2.3, Stage.z))
+	col = col*mix(Stage.w, 1.0, lit) + mix(tint, MoonCol, 0.35)*front*0.20
 
 	vp := uv-vec2(0.5)
 	col *= 1.0-smoothstep(0.15, 0.48, dot(vp,vp))*0.60

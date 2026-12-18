@@ -60,6 +60,8 @@ const (
 	waveEndAt       = gatherPrelude + stairClimbDur
 	starIgnition    = waveEndAt + gatherHold
 	igniteSweepDur  = 0.95
+	stageFloor      = 0.09
+	stageRevealDur  = 1.6
 	nebulaOrbitRate = 0.27
 	gatherDoneAt    = starIgnition + igniteSweepDur*1.08 + 0.2
 
@@ -609,6 +611,7 @@ type treeScene struct {
 	musicPitchTarget float64
 	musicWaves       []musicWave
 	widgetVivid      float32
+	quadDim          float32
 
 	time            float64
 	assembleTime    float64
@@ -687,6 +690,7 @@ type treeScene struct {
 	uAurora2    shader.Uniform
 	uAurora3    shader.Uniform
 	uMoonCol    shader.Uniform
+	uStage      shader.Uniform
 
 	postVals    *shader.Values
 	uPostGain   shader.Uniform
@@ -764,6 +768,8 @@ func newTreeScene(isWidget bool, initialTheme int, initialZoom float64, lightBgB
 		uAurora2:         skyShader.Uniform("Aurora2"),
 		uAurora3:         skyShader.Uniform("Aurora3"),
 		uMoonCol:         skyShader.Uniform("MoonCol"),
+		uStage:           skyShader.Uniform("Stage"),
+		quadDim:          1,
 		postVals:         postShader.NewValues(),
 		uPostGain:        postShader.Uniform("Gain"),
 		uPostSkyTop:      postShader.Uniform("SkyTop"),
@@ -1501,6 +1507,23 @@ func gatherTimeAt(waveS float64) float64 {
 	return gatherPrelude + stairClimbDur*math.Pow(clampFloat(waveS, 0, 1), 1/gatherWaveExp)
 }
 
+func (s *treeScene) stageLight() (radius, level, ambient float64) {
+	t := s.assembleTime
+	if s.isWidget || s.scattered || t >= starIgnition+stageRevealDur {
+		return 9, 1, 1
+	}
+	if t >= starIgnition {
+		u := (t - starIgnition) / stageRevealDur
+		return 2.6 * (1 - math.Pow(1-u, 1.6)), stageFloor, stageFloor + (1-stageFloor)*smoothStep01(u*1.8)
+	}
+	dark := 1.0
+	if !s.gatherFresh {
+		dark = smoothStep01(t / 0.55)
+	}
+	level = stageFloor + (1-stageFloor)*(1-dark)
+	return 0, level, level
+}
+
 func gatherCharge(t float64) float64 {
 	if t >= starIgnition {
 		return 0
@@ -2150,6 +2173,7 @@ func (s *treeScene) pushQuad(cx, cy, halfW, halfH float32, col rgb3, alpha, kind
 }
 
 func (s *treeScene) pushQuadExtra(cx, cy, halfW, halfH float32, col rgb3, alpha, kind, rot, mode, extra float32) {
+	alpha *= s.quadDim
 	if alpha <= 0.004 || halfW <= 0.4 || halfH <= 0.4 {
 		return
 	}
@@ -2373,6 +2397,13 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 	}
 
+	stageRadius, stageLevel, ambient := s.stageLight()
+	skyLevel := stageLevel + (1-stageLevel)*smoothStep01(stageRadius/1.6)
+	starU, starV := 0.5, 0.2
+	if sx, sy, _, _, _, ok := s.project(0, topY-22, 0, 1, 0, math.Cos(s.tiltX), math.Sin(s.tiltX), cx, cy, fov); ok {
+		starU, starV = (sx-ox)/w, (sy-oy)/h
+	}
+
 	// Pass 1: 主窗口夜空 + 帘幕极光 + 远景雪山 + 新月（GPU Shader 绘制；无 GPU 时回退到原生渐变）
 	if !s.isWidget {
 		if s.forceShaders || p.Accelerated() {
@@ -2388,15 +2419,16 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				Vec4(s.uAurora1, vis.aurora1.r, vis.aurora1.g, vis.aurora1.b, vis.aurora1A).
 				Vec4(s.uAurora2, vis.aurora2.r, vis.aurora2.g, vis.aurora2.b, vis.aurora2A).
 				Vec4(s.uAurora3, vis.aurora3.r, vis.aurora3.g, vis.aurora3.b, vis.aurora3A).
-				Vec3(s.uMoonCol, vis.moon.r, vis.moon.g, vis.moon.b)
+				Vec3(s.uMoonCol, vis.moon.r, vis.moon.g, vis.moon.b).
+				Vec4(s.uStage, float32(starU), float32(starV), float32(stageRadius), float32(stageLevel))
 			skyShader.Draw(p, r, shader.Options{Values: s.skyVals})
 		} else {
 			p.FillGradient(r, ui.LinearGradient{
 				Angle: 180,
 				Stops: []ui.GradientStop{
-					{Color: ui.RGB(uint8(vis.bgTop.r*255), uint8(vis.bgTop.g*255), uint8(vis.bgTop.b*255)), At: 0},
-					{Color: ui.RGB(uint8(vis.bgMid.r*255), uint8(vis.bgMid.g*255), uint8(vis.bgMid.b*255)), At: 0.56},
-					{Color: ui.RGB(uint8(vis.bgBot.r*255), uint8(vis.bgBot.g*255), uint8(vis.bgBot.b*255)), At: 1},
+					{Color: ui.RGB(uint8(float64(vis.bgTop.r)*255*skyLevel), uint8(float64(vis.bgTop.g)*255*skyLevel), uint8(float64(vis.bgTop.b)*255*skyLevel)), At: 0},
+					{Color: ui.RGB(uint8(float64(vis.bgMid.r)*255*skyLevel), uint8(float64(vis.bgMid.g)*255*skyLevel), uint8(float64(vis.bgMid.b)*255*skyLevel)), At: 0.56},
+					{Color: ui.RGB(uint8(float64(vis.bgBot.r)*255*skyLevel), uint8(float64(vis.bgBot.g)*255*skyLevel), uint8(float64(vis.bgBot.b)*255*skyLevel)), At: 1},
 				},
 			}, 0)
 		}
@@ -2422,7 +2454,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 		for i := 0; i < len(s.bgStars); i += starStep {
 			st := &s.bgStars[i]
-			a := 0.20 + 0.65*(0.5+0.5*math.Sin(s.time*st.speed+st.phase))
+			a := (0.20 + 0.65*(0.5+0.5*math.Sin(s.time*st.speed+st.phase))) * (0.5 + 0.5*ambient)
 			sz := st.r * 1.65
 			sp := spriteGlow
 			col := starRGB
@@ -2434,7 +2466,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			s.pushQuad(float32(ox+st.x), float32(oy+st.y), float32(sz), float32(sz), col, float32(a), sp, 0, blendAdditive)
 		}
 
-		if !s.paused && eco < 0.35 && rand.Float64() < 0.0055*frameScale {
+		if !s.paused && eco < 0.35 && ambient > 0.9 && rand.Float64() < 0.0055*frameScale {
 			dir := -1.0
 			sx := randRange(w*0.45, w*0.92)
 			if rand.Float64() < 0.5 {
@@ -2471,7 +2503,9 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 
 		// 极光月夜星尘驯鹿雪橇彩蛋（飞越极光与弯月，向后撒落金色星尘尾迹）
+		s.quadDim = float32(ambient)
 		s.updateAndPushReindeerSleigh(dt, ox, oy, w, h, eco, blendAdditive)
+		s.quadDim = 1
 
 		bokehStep := 1
 		if eco > 0.35 {
@@ -2491,7 +2525,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			if b.x > w+b.r {
 				b.x = -b.r
 			}
-			pulse := b.alpha * (0.72 + 0.28*math.Sin(s.time*0.85+b.phase))
+			pulse := b.alpha * (0.72 + 0.28*math.Sin(s.time*0.85+b.phase)) * ambient
 			s.pushQuad(float32(ox+b.x), float32(oy+b.y), float32(b.r), float32(b.r), b.color, float32(pulse), spriteBokeh, 0, blendAdditive)
 		}
 	}
@@ -2622,7 +2656,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			m.angle += m.speed * frameScale
 			if sx, sy, sc, _, _, ok := s.project(math.Cos(m.angle)*m.radius, m.y, math.Sin(m.angle)*m.radius, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
 				sz := float32(m.size * sc)
-				a := m.alpha * (0.75 + 0.25*math.Sin(s.time*0.7+m.phase))
+				a := m.alpha * (0.75 + 0.25*math.Sin(s.time*0.7+m.phase)) * ambient
 				if s.scattered {
 					a *= 0.35
 				}
@@ -3217,7 +3251,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		col := whiteRGB
 		sz := float32(sn.r * 2.1)
 		rot := float32(0)
-		snAlpha := sn.alpha
+		snAlpha := sn.alpha * (0.4 + 0.6*ambient)
 		if !s.isWidget {
 			snAlpha *= 0.66
 		}
@@ -3327,9 +3361,9 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		gain, dim := 0.85*(1-eco*0.7), 0.0
 		if !s.scattered {
 			if s.assembleTime < starIgnition {
-				dim = 0.14*smoothStep01(gatherWaveAt(s.assembleTime)) + 0.34*gatherCharge(s.assembleTime)
+				dim = 0.30 * gatherCharge(s.assembleTime)
 			} else {
-				dim = 0.48 * math.Exp(-(s.assembleTime-starIgnition)/0.22)
+				dim = 0.30 * math.Exp(-(s.assembleTime-starIgnition)/0.22)
 			}
 		}
 		if gain > 0.02 || dim > 0.004 || s.ignitePulse > 0.004 {
@@ -3344,8 +3378,8 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				Float(s.uPostFlash, float32(s.ignitePulse)).
 				Vec2(s.uPostCenter, float32(starX), float32(starY)).
 				Vec3(s.uPostTint, vis.star[2].r, vis.star[2].g, vis.star[2].b).
-				Vec3(s.uPostSkyTop, vis.bgTop.r, vis.bgTop.g, vis.bgTop.b).
-				Vec3(s.uPostSkyMid, vis.bgMid.r, vis.bgMid.g, vis.bgMid.b)
+				Vec3(s.uPostSkyTop, vis.bgTop.r*float32(skyLevel), vis.bgTop.g*float32(skyLevel), vis.bgTop.b*float32(skyLevel)).
+				Vec3(s.uPostSkyMid, vis.bgMid.r*float32(skyLevel), vis.bgMid.g*float32(skyLevel), vis.bgMid.b*float32(skyLevel))
 			postShader.Draw(p, r, shader.Options{Values: s.postVals, BackdropBlur: 18})
 		}
 	}

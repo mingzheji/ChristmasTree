@@ -439,6 +439,42 @@ func TestAssemblyResizeAndClimb(t *testing.T) {
 	}
 }
 
+func TestStageGoesDarkThenLightsUpFromTheStar(t *testing.T) {
+	scene := newTreeScene(false, 0, 0, false, nil)
+	if radius, level, ambient := scene.stageLight(); radius != 0 || level != stageFloor || ambient != stageFloor {
+		t.Fatalf("the intro should open on a dark stage, got radius %v level %v ambient %v", radius, level, ambient)
+	}
+	prevRadius, prevAmbient := 0.0, stageFloor
+	for step := 0; step <= 400; step++ {
+		scene.assembleTime = starIgnition + float64(step)*0.005
+		radius, _, ambient := scene.stageLight()
+		if radius < prevRadius || ambient < prevAmbient-1e-9 {
+			t.Fatalf("the light should only spread after ignition, at %.3fs radius %v ambient %v", scene.assembleTime, radius, ambient)
+		}
+		prevRadius, prevAmbient = radius, ambient
+	}
+	if prevRadius != 9 || prevAmbient != 1 {
+		t.Fatalf("the stage should end fully lit, got radius %v ambient %v", prevRadius, prevAmbient)
+	}
+
+	scene.replay()
+	if _, level, _ := scene.stageLight(); level != 1 {
+		t.Fatalf("a replay should fade out of the lit scene, not cut to black: level %v", level)
+	}
+	scene.assembleTime = 1
+	if _, level, _ := scene.stageLight(); level != stageFloor {
+		t.Fatalf("a replay should be dark once it is under way: level %v", level)
+	}
+	scene.scattered = true
+	if radius, level, ambient := scene.stageLight(); radius != 9 || level != 1 || ambient != 1 {
+		t.Fatal("a scattered nebula keeps the scene lit")
+	}
+	widget := newTreeScene(true, 0, 0, false, nil)
+	if radius, level, ambient := widget.stageLight(); radius != 9 || level != 1 || ambient != 1 {
+		t.Fatal("the transparent widget has no stage to darken")
+	}
+}
+
 func TestGatherCameraIsContinuousAndSettles(t *testing.T) {
 	scene := newTreeScene(false, 0, 0, false, nil)
 	prevZoom, prevSpin := 1.0, 1.0
