@@ -623,6 +623,7 @@ type treeScene struct {
 	starFlashed     bool
 	lakeRinged      bool
 	ignitePulse     float64
+	blastX, blastY  float64
 
 	dragging       bool
 	gesturing      bool
@@ -2625,6 +2626,11 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 	}
 
+	hotRGB := lerpRGB(vis.star[2], whiteRGB, 0.35)
+	if s.useLightPalette() {
+		hotRGB = vis.star[2]
+	}
+
 	// 更新与投影主树粒子
 	s.renderIdx = s.renderIdx[:0]
 	s.reflectIdx = s.reflectIdx[:0]
@@ -2708,7 +2714,8 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 		s.renderIdx = append(s.renderIdx, idx)
 
-		if !s.scattered && eco < 0.5 && p.reflect && p.landed && p.flightSpeed < 0.35 {
+		streaming := !s.isWidget && !p.landed && p.heat > 0.3 && idx%3 == 0 && py > floorY-330
+		if !s.scattered && eco < 0.5 && (streaming || (p.reflect && p.landed && p.flightSpeed < 0.35)) {
 			mirrorY := floorY + (floorY-py)*0.44
 			rippleX := px + math.Sin(s.time*2.4+py*0.04)*4.0
 			if rsx, rsy, rsc, _, _, rok := s.project(rippleX, mirrorY, pz, cosY, sinY, cosX, sinX, cx, cy, fov); rok {
@@ -2722,7 +2729,20 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	for _, idx := range s.reflectIdx {
 		p := &s.treeParticles[idx]
 		sz := float32(p.size * p.rscale * 1.25)
+		if !p.landed {
+			near := clampFloat(1-(floorY-p.y)/330, 0, 1)
+			s.pushQuad(float32(p.rsx), float32(p.rsy), sz*2.6, sz*0.24, lerpRGB(p.color, hotRGB, float32(0.6*p.heat)), float32(0.30*near*p.heat*min(1.0, p.rscale)*p.visAlpha), spriteGlow, 0, blendAdditive)
+			continue
+		}
 		s.pushQuad(float32(p.rsx), float32(p.rsy), sz*1.85, sz*0.22, p.color, float32(0.22*min(1.0, p.rscale)*p.visAlpha), spriteGlow, 0, blendAdditive)
+	}
+
+	// 点亮瞬间：树顶星的闪光映在冰湖上
+	if !s.isWidget && !s.scattered && s.ignitePulse > 0.02 && eco < 0.75 {
+		if sx, sy, sc, _, _, ok := s.project(0, floorY+70, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
+			s.pushQuad(float32(sx), float32(sy), float32(64*sc), float32(150*sc), vis.star[2], float32(0.30*s.ignitePulse), spriteSoftDisc, 0, blendAdditive)
+			s.pushQuad(float32(sx), float32(sy-52*sc), float32(330*sc), float32(30*sc), vis.star[1], float32(0.42*s.ignitePulse), spriteAnamorphic, 0, blendAdditive)
+		}
 	}
 
 	// 螺旋拖尾星尘
@@ -2754,10 +2774,6 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 
 	breathWaveY := 1.0 - math.Mod(s.time*0.24, 1.4)
 	noteBandY := 0.88 - s.musicPitch*0.72
-	hotRGB := lerpRGB(vis.star[2], whiteRGB, 0.35)
-	if s.useLightPalette() {
-		hotRGB = vis.star[2]
-	}
 	igniteFront := -1.0
 	if !s.scattered && s.assembleTime >= starIgnition && s.assembleTime < starIgnition+igniteSweepDur+0.4 {
 		igniteFront = (s.assembleTime - starIgnition) / igniteSweepDur
@@ -3019,6 +3035,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 					s.clickTopperPulse = 1.30
 					s.spawnShockWave(sx, sy, 22, min(w, h)*0.40, 540, 0.88, 0.95, vis.star[1])
 					s.spawnSoftBloom(sx-ox, sy-oy)
+					s.blastX, s.blastY = sx-ox, sy-oy
 				}
 			}
 			if !s.lakeRinged && s.assembleTime >= starIgnition+igniteSweepDur*0.85 {
@@ -3099,11 +3116,25 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	} else if eco > 0.35 {
 		snowStep = 2
 	}
+	blastR, blastPush := 0.0, 0.0
+	if blastT := s.assembleTime - starIgnition; !s.isWidget && !s.scattered && s.starFlashed && blastT >= 0 && blastT < 1.5 {
+		blastR = 22 + 540*(1-math.Exp(-1.6*blastT))/1.6
+		blastPush = 7.5 * math.Exp(-2.2*blastT)
+	}
 	for i := 0; i < len(s.snowParticles); i += snowStep {
 		sn := &s.snowParticles[i]
 		windMul := 0.55 + sn.r*0.18
 		sn.y += (sn.vy + s.hand.windY*windMul*0.45) * frameScale
 		sn.x += (sn.vx + s.hand.windX*windMul + math.Sin(s.time*sn.sway+sn.phase)*0.45) * frameScale
+		if blastPush > 0.05 {
+			dx, dy := sn.x-s.blastX, sn.y-s.blastY
+			if dist := math.Hypot(dx, dy); dist > 1 {
+				lag := (dist - blastR) / 70
+				push := blastPush * math.Exp(-lag*lag) * frameScale / dist
+				sn.x += dx * push
+				sn.y += dy * push
+			}
+		}
 		if sn.y > h+20 {
 			sn.y = -20
 			sn.x = randRange(0, w)
