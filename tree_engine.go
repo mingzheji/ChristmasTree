@@ -617,6 +617,7 @@ type treeScene struct {
 	tiltX           float64
 	targetTiltX     float64
 	zoom            float64
+	viewZoom        float64
 	targetZoom      float64
 	zoomMin         float64
 	zoomMax         float64
@@ -736,6 +737,7 @@ func newTreeScene(isWidget bool, initialTheme int, initialZoom float64, lightBgB
 		tiltX:            defaultTiltX,
 		targetTiltX:      defaultTiltX,
 		zoom:             z,
+		viewZoom:         z,
 		targetZoom:       z,
 		zoomMin:          zMin,
 		zoomMax:          zMax,
@@ -1506,6 +1508,21 @@ func gatherCharge(t float64) float64 {
 	return smoothStep01((t - (waveEndAt - 0.12)) / (starIgnition - waveEndAt + 0.12))
 }
 
+// gatherCamera 返回汇聚期间主窗口镜头的缩放倍率与自转倍率：先略微拉远再缓慢推近，
+// 自转随光流加快、蓄力时几乎停住，点亮瞬间一次小幅缩放回弹。不改变俯仰角。
+func (s *treeScene) gatherCamera() (zoomMul, spinMul float64) {
+	if s.isWidget || s.scattered {
+		return 1, 1
+	}
+	t := s.assembleTime
+	if t < starIgnition {
+		back := smoothStep01(t/0.7) * (1 - smoothStep01((t-0.7)/(starIgnition-0.7)))
+		return 1 - 0.065*back, (1 + 1.5*smoothStep01(gatherWaveAt(t)*1.6)) * (1 - 0.92*gatherCharge(t))
+	}
+	k := t - starIgnition
+	return 1 + 0.035*math.Exp(-k*4.5)*(1-math.Exp(-k*45)), 1 - 0.8*math.Exp(-k*2.2)
+}
+
 func easeOutBack(u, overshoot float64) float64 {
 	v := u - 1
 	return 1 + (overshoot+1)*v*v*v + overshoot*v*v
@@ -2086,7 +2103,7 @@ func (s *treeScene) project(x, y, z, cosY, sinY, cosX, sinX, cx, cy, fov float64
 	y2 := y*cosX - z1*sinX
 	z2 := y*sinX + z1*cosX
 
-	camZ = 780.0 / s.zoom
+	camZ = 780.0 / s.viewZoom
 	depth = camZ + z2
 	if depth <= 55.0 {
 		return 0, 0, 0, 0, 0, false
@@ -2238,7 +2255,8 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 
 		// 帧率无关的惯性角速度阻尼与俯仰角弹性回弹
 		if !s.dragging {
-			s.rotY += (0.0056*s.rotSpeed + s.dragVelY) * frameScale
+			_, spin := s.gatherCamera()
+			s.rotY += (0.0056*s.rotSpeed*spin + s.dragVelY) * frameScale
 			s.dragVelY *= math.Pow(0.045, dt)
 			if math.Abs(s.dragVelY) < 0.00005 {
 				s.dragVelY = 0
@@ -2260,6 +2278,8 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		s.tiltX += (s.targetTiltX - s.tiltX) * (1.0 - math.Exp(-7.5*dt))
 		s.zoom += (s.targetZoom - s.zoom) * (1.0 - math.Exp(-9.0*dt))
 	}
+	push, _ := s.gatherCamera()
+	s.viewZoom = s.zoom * push
 
 	// 主题色彩平滑渐变（即使暂停时也允许平滑完成换色）
 	s.advanceThemeTransition(dt)
@@ -3319,7 +3339,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			}
 			s.postVals.
 				Float(s.uPostGain, float32(gain)).
-				Float(s.uPostReach, float32(0.46*s.zoom/0.76)).
+				Float(s.uPostReach, float32(0.46*s.viewZoom/0.76)).
 				Float(s.uPostDim, float32(dim)).
 				Float(s.uPostFlash, float32(s.ignitePulse)).
 				Vec2(s.uPostCenter, float32(starX), float32(starY)).

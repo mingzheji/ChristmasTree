@@ -439,6 +439,34 @@ func TestAssemblyResizeAndClimb(t *testing.T) {
 	}
 }
 
+func TestGatherCameraIsContinuousAndSettles(t *testing.T) {
+	scene := newTreeScene(false, 0, 0, false, nil)
+	prevZoom, prevSpin := 1.0, 1.0
+	for step := 0; step <= int(12/0.005); step++ {
+		scene.assembleTime = float64(step) * 0.005
+		zoom, spin := scene.gatherCamera()
+		if zoom < 0.93 || zoom > 1.04 || spin < 0.05 || spin > 2.6 {
+			t.Fatalf("camera leaves its envelope at %.3fs: zoom %v, spin %v", scene.assembleTime, zoom, spin)
+		}
+		if math.Abs(zoom-prevZoom) > 0.01 || math.Abs(spin-prevSpin) > 0.12 {
+			t.Fatalf("camera jumps at %.3fs: zoom %v -> %v, spin %v -> %v", scene.assembleTime, prevZoom, zoom, prevSpin, spin)
+		}
+		prevZoom, prevSpin = zoom, spin
+	}
+	if math.Abs(prevZoom-1) > 1e-6 || math.Abs(prevSpin-1) > 1e-6 {
+		t.Fatalf("camera does not come to rest: zoom %v, spin %v", prevZoom, prevSpin)
+	}
+	scene.assembleTime, scene.scattered = 1.5, true
+	if zoom, spin := scene.gatherCamera(); zoom != 1 || spin != 1 {
+		t.Fatal("a scattered nebula must not move the camera")
+	}
+	widget := newTreeScene(true, 0, 0, false, nil)
+	widget.assembleTime = 1.5
+	if zoom, spin := widget.gatherCamera(); zoom != 1 || spin != 1 {
+		t.Fatal("the desktop widget must not move the camera")
+	}
+}
+
 func TestDepthSortFarToNear(t *testing.T) {
 	scene := newTreeScene(false, 0, 0, false, nil)
 	for i := range scene.treeParticles {
