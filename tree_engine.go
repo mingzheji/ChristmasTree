@@ -1531,7 +1531,8 @@ func (p *treeParticle) gatherTo(gf *gatherFrame) {
 		}
 		if settleElapsed < 1.8 {
 			p.heat = math.Exp(-settleElapsed / 0.30)
-			p.landFlash = math.Exp(-settleElapsed / 0.15)
+			d := (settleElapsed - 0.7*p.settleDur) / 0.11
+			p.landFlash = math.Exp(-d * d)
 		}
 		return
 	}
@@ -1588,9 +1589,13 @@ func (s *treeScene) prepareSpiralGather(fresh, withSound bool) {
 			p.targetS = clampFloat(1.0-p.hNorm, 0, 0.99)
 			p.climbSpan = randRange(0.22, 0.34)
 		}
-		p.stairOffA = randRange(-0.34, 0.34)
-		p.stairOffR = randRange(-28, 38)
-		p.stairOffY = randRange(-10, 10)
+		strand := i % 3
+		if p.kind == kindRibbon {
+			strand = p.strand
+		}
+		p.stairOffA = float64(strand)*math.Pi*2/3 + randRange(-0.30, 0.30)
+		p.stairOffR = randRange(-34, 52)
+		p.stairOffY = randRange(-14, 14)
 		p.settleDur = randRange(0.42, 0.62)
 		p.flightSpeed = 0
 		p.heat, p.landFlash, p.landed = 0, 0, false
@@ -1990,6 +1995,10 @@ func (s *treeScene) project(x, y, z, cosY, sinY, cosX, sinX, cx, cy, fov float64
 }
 
 func (s *treeScene) pushQuad(cx, cy, halfW, halfH float32, col rgb3, alpha, kind, rot, mode float32) {
+	s.pushQuadExtra(cx, cy, halfW, halfH, col, alpha, kind, rot, mode, s.widgetVivid)
+}
+
+func (s *treeScene) pushQuadExtra(cx, cy, halfW, halfH float32, col rgb3, alpha, kind, rot, mode, extra float32) {
 	if alpha <= 0.004 || halfW <= 0.4 || halfH <= 0.4 {
 		return
 	}
@@ -2002,7 +2011,7 @@ func (s *treeScene) pushQuad(cx, cy, halfW, halfH float32, col rgb3, alpha, kind
 		W: halfW * 2,
 		H: halfH * 2,
 	})
-	s.instData = append(s.instData, col.r, col.g, col.b, alpha, kind, rot, mode, s.widgetVivid)
+	s.instData = append(s.instData, col.r, col.g, col.b, alpha, kind, rot, mode, extra)
 }
 
 // Ribbon particles are contiguous in creation order even after renderIdx is depth sorted.
@@ -2518,7 +2527,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			emit = 4
 		}
 		for k := 0; k < emit; k++ {
-			sx, sy, sz := getStairPos(max(0.0, headS-randRange(0, 0.045)), randRange(-0.26, 0.26), randRange(-26, 26), randRange(-8, 8))
+			sx, sy, sz := getStairPos(max(0.0, headS-randRange(0, 0.045)), float64(rand.IntN(3))*math.Pi*2/3+randRange(-0.26, 0.26), randRange(-26, 26), randRange(-8, 8))
 			s.spiralSparkles = append(s.spiralSparkles, spiralSparkle{
 				x: sx, y: sy, z: sz, vy: randRange(-0.2, 0.15),
 				size: randRange(3.5, 7.8), alpha: randRange(0.55, 0.9), color: pickRGB(t.ribbon),
@@ -2655,6 +2664,14 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 
 	breathWaveY := 1.0 - math.Mod(s.time*0.24, 1.4)
 	noteBandY := 0.88 - s.musicPitch*0.72
+	hotRGB := lerpRGB(vis.star[2], whiteRGB, 0.35)
+	if s.useLightPalette() {
+		hotRGB = vis.star[2]
+	}
+	igniteFront := -1.0
+	if !s.scattered && s.assembleTime >= starIgnition && s.assembleTime < starIgnition+igniteSweepDur+0.4 {
+		igniteFront = (s.assembleTime - starIgnition) / igniteSweepDur
+	}
 
 	for _, idx := range s.renderIdx {
 		p := &s.treeParticles[idx]
@@ -2736,12 +2753,20 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			tipSize = 0.64 + 0.36*min(1.0, p.hNorm/0.30)
 		}
 
-		specFlare := ribbonHeadFlare || (isFront && twinkle > 0.93 && p.kind == kindOrnament) || (p.waveFlash > 0.72 && !isFar)
+		flash := p.landFlash
+		if igniteFront >= 0 {
+			if d := math.Abs(p.hNorm*1.08 - igniteFront); d < 0.15 {
+				c := 1 - d/0.15
+				flash = max(flash, c*c*(3-2*c))
+			}
+		}
+		specFlare := ribbonHeadFlare || (isFront && twinkle > 0.93 && p.kind == kindOrnament) || (p.waveFlash > 0.72 && !isFar) ||
+			(flash > 0.5 && !isFar && (p.kind == kindOrnament || idx%4 == 0))
 		specMul := 1.0
 		if specFlare {
 			specMul = 1.24
 		}
-		waveMul := 1.0 + p.waveFlash*0.30 + openExpand*0.09
+		waveMul := 1.0 + p.waveFlash*0.30 + openExpand*0.09 + flash*0.42
 		sz := max(1.5, p.size*p.pscale*depthSize*ribbonBoost*auroraBoost*dofExpand*tipSize*specMul*waveMul)
 		if s.useLightPalette() {
 			sz *= 1.16
@@ -2785,7 +2810,11 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			boostA = 1.08
 		}
 		a := min(1.0, twinkle*baseAlpha*ribbonAlpha*depthAlpha*tipDamp*boostA*p.visAlpha)
+		a = min(1.0, a*(1+1.1*flash)+0.25*flash*p.visAlpha)
 		col := p.color
+		if warm := max((0.5+0.3*math.Sin(p.phase*5))*p.heat, 0.6*flash); warm > 0.01 {
+			col = lerpRGB(col, hotRGB, float32(warm))
+		}
 		if ribbonHeadFlare {
 			if s.useLightPalette() {
 				col = vis.star[0]
@@ -2793,9 +2822,13 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				col = whiteRGB
 			}
 		}
+		extra := s.widgetVivid
+		if !s.isWidget {
+			extra = float32(0.75 * max(p.flightSpeed, p.heat, flash))
+		}
 		if !s.scattered && p.flightSpeed > 0 {
-			sz *= 1 - 0.38*p.flightSpeed
-			a *= 1 - 0.78*p.flightSpeed
+			sz *= 1 - 0.46*p.flightSpeed
+			a *= 1 - 0.42*p.flightSpeed
 		}
 		if !s.isWidget && !s.scattered && p.landed && p.kind == kindRibbon {
 			// Fade the far side behind the canopy. Only join settled neighbours.
@@ -2803,21 +2836,21 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			a *= 0.22 + front*0.78
 			s.pushRibbonThread(idx, vis.ring, (0.22+front*0.54)*ribbonAlpha*tipDamp)
 		}
-		s.pushQuad(float32(p.psx), float32(p.psy), float32(sz), float32(sz), col, float32(a), sp, rot, glowMode)
+		s.pushQuadExtra(float32(p.psx), float32(p.psy), float32(sz), float32(sz), col, float32(a), sp, rot, glowMode, extra)
 		// 高速飞行/爆散/拨动粒子：沿运动方向拉出电影级彗星光丝拖尾（Motion Streaks）
 		if eco < 0.65 && p.screenSpeed > 3.1 && p.visAlpha > 0.25 {
 			forceActive := math.Abs(p.fvx)+math.Abs(p.fvy)+math.Abs(p.fvz) > 22.0
 			// The helix is dense enough that a subset of trails still reads as one stream.
-			trailing := p.flightSpeed > 0.14 && (s.scattered || idx%5 == 0)
+			trailing := p.flightSpeed > 0.14 && (s.scattered || idx%3 == 0)
 			if trailing || forceActive || (s.scattered && p.screenSpeed > 4.2) {
 				streakR := clampFloat(p.screenSpeed*1.75, sz*1.85, 52.0)
 				if !s.scattered && !forceActive {
-					streakR = min(streakR, 20)
+					streakR = min(streakR, 26)
 				}
 				trailAlpha := min(0.88, a*clampFloat((p.screenSpeed-2.6)/11.0, 0.22, 0.85))
 				tx := p.psx - math.Cos(p.screenAngle)*streakR*0.38
 				ty := p.psy - math.Sin(p.screenAngle)*streakR*0.38
-				s.pushQuad(float32(tx), float32(ty), float32(streakR), float32(streakR), col, float32(trailAlpha), spriteStreak, float32(-p.screenAngle), glowMode)
+				s.pushQuadExtra(float32(tx), float32(ty), float32(streakR), float32(streakR), col, float32(trailAlpha), spriteStreak, float32(-p.screenAngle), glowMode, extra)
 			}
 		}
 		// 前景峰值闪烁宝石挂饰叠一层克制的微型横向电影光刃

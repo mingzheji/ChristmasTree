@@ -6,7 +6,7 @@ package main
 // instanceData(4)    = kind (0=glow, 1=flare, 2=bokeh, 3=snowflake, 4=softdisc, 5=ring, 6=anamorphic, 7=streak, 8=mandala, 9=thread)
 // instanceData(5)    = rotation (radians)
 // instanceData(6)    = blendMode (0=真加法发光, 1=透明挂件高亮发光, 2=普通预乘遮罩)
-// instanceData(7)    = extra (0.0..0.49=深底挂件发光, 0.5..1.0=浅色/白底宝石高对比模式)
+// instanceData(7)    = extra (挂件: 0.0..0.49=深底发光, 0.5..1.0=浅色/白底宝石高对比模式；主窗口加法发光: 0..1 高密度处保色饱和而非叠白)
 
 func Fragment(dst vec4, pos vec2) vec4 {
 	sz := rectSize()
@@ -280,8 +280,10 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	}
 
 	if mode < 0.5 {
-		// 主窗口不透明夜空：预乘 SrcOver 当 A=0 时等价于精确 GPU 加法混合 (out = dst + outRGB)
-		return vec4(outRGB, 0.00002)
+		// 主窗口不透明夜空：预乘 SrcOver 当 A≈0 时等价于 GPU 加法混合 (out = dst + outRGB)；
+		// extra > 0 时按亮度遮住背后的光，密集光流收敛到自身颜色而不是叠成死白
+		peak := clamp(max(outRGB.r, max(outRGB.g, outRGB.b)), 0.0, 1.0)
+		return vec4(outRGB, max(0.00002, peak*extra))
 	}
 	if mode < 1.5 {
 		// 深底透明桌面挂件（Windows DirectComposition 要求严格预乘 rgb <= a）
