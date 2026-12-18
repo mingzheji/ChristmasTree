@@ -11,7 +11,7 @@ import (
 
 const (
 	audioSampleRate  = 44100
-	assembleSoundDur = 6.5
+	assembleSoundDur = 8.0
 )
 
 type melodyNote struct {
@@ -511,7 +511,7 @@ func synthAssembleSound() *audio.Sound {
 	return audio.NewSound(audioSampleRate, 2, assemblePCM())
 }
 
-// Rising filtered wind, accelerating harp, then a bell chord on the star flash.
+// Rising filtered wind, accelerating harp, a shatter and its inrush, then a bell chord on the star flash.
 func assemblePCM() []float32 {
 	totalSamples := int(audioSampleRate * assembleSoundDur)
 	buf := make([]float32, totalSamples)
@@ -520,7 +520,7 @@ func assemblePCM() []float32 {
 	// 1) 粉红噪声经二阶共振带通滤波器扫频（260Hz -> 2700Hz），模拟星尘盘旋上升气流
 	var b0, b1, b2 float64
 	var bpLow, bpBand, air float64
-	swirlEnd := int((waveEndAt + 0.3) * audioSampleRate)
+	swirlEnd := int((shatterAt + 0.05) * audioSampleRate)
 	for i := 0; i < swirlEnd && i < totalSamples; i++ {
 		t := float64(i) * dt
 		white := rand.Float64()*2.0 - 1.0
@@ -546,20 +546,20 @@ func assemblePCM() []float32 {
 		case t < waveEndAt:
 			env = 0.09 + u*0.12
 		default:
-			env = 0.21 * math.Exp(-(t-waveEndAt)*16)
+			env = 0.21 + 0.05*(t-waveEndAt)/(shatterAt-waveEndAt)
 		}
 		buf[i] += float32(bpBand * env)
 
 		air += (white - air) * 0.35
-		if lead := waveEndAt - t; lead > 0 && lead < 1.1 {
+		if lead := shatterAt - t; lead > 0 && lead < 1.1 {
 			buf[i] += float32((white - air) * 0.085 * math.Exp(-lead*4.2))
 		}
 	}
 
-	droneEnd := min(totalSamples, int((waveEndAt+0.1)*audioSampleRate))
+	droneEnd := min(totalSamples, int(shatterAt*audioSampleRate))
 	for i := 0; i < droneEnd; i++ {
 		t := float64(i) * dt
-		env := min(1.0, t/0.7) * min(1.0, (waveEndAt+0.1-t)/0.1) * (0.035 + 0.075*gatherWaveAt(t))
+		env := min(1.0, t/0.7) * min(1.0, (shatterAt-t)/0.05) * (0.035 + 0.075*gatherWaveAt(t) + 0.05*shatterCharge(t))
 		phase := 2 * math.Pi * 65.406 * t
 		buf[i] += float32(env * (math.Sin(phase) + 0.7*math.Sin(phase*1.5+0.4*math.Sin(t*2.1)) + 0.45*math.Sin(phase*2)))
 	}
@@ -597,9 +597,38 @@ func assemblePCM() []float32 {
 		}
 	}
 
-	for i := int((waveEndAt - 0.02) * audioSampleRate); i < totalSamples; i++ {
-		held := float64(i)*dt - (waveEndAt - 0.02)
-		buf[i] *= float32(0.16 + 0.84*math.Exp(-held*38))
+	for i := int((shatterAt - 0.01) * audioSampleRate); i < totalSamples; i++ {
+		held := float64(i)*dt - (shatterAt - 0.01)
+		buf[i] *= float32(0.10 + 0.90*math.Exp(-held*60))
+	}
+
+	// 炸开：低频闷响 + 高频碎裂声，悬停时零星碎响，吸回时一道越来越急的气流
+	var shard, rush, rushBand, rushLow float64
+	for i := int(shatterAt * audioSampleRate); i < int(starIgnition*audioSampleRate) && i < totalSamples; i++ {
+		t := float64(i)*dt - shatterAt
+		white := rand.Float64()*2.0 - 1.0
+		shard += (white - shard) * 0.3
+		thud := math.Sin(2*math.Pi*(38*t+1.4*(1-math.Exp(-12*t)))) * min(1.0, t/0.006) * math.Exp(-6.5*t)
+		buf[i] += float32(0.30*thud + 0.17*(white-shard)*math.Exp(-13*t))
+
+		if v := (float64(i)*dt - implodeAt) / (starIgnition - implodeAt); v > 0 {
+			f := 2.0 * math.Sin(math.Pi*(320+2400*v*v)*dt)
+			high := white - rushLow - 0.3*rushBand
+			rushBand += f * high
+			rushLow += f * rushBand
+			rush = rushBand * 0.11 * math.Pow(v, 2.2)
+			sweep := math.Sin(2*math.Pi*(170*v+250*v*v*v)*(starIgnition-implodeAt)) * 0.05 * v * v
+			buf[i] += float32((rush + sweep) * min(1.0, (1-v)/0.03))
+		}
+	}
+	for n := 0; n < 22; n++ {
+		late := math.Pow(rand.Float64(), 2.2) * (implodeAt - shatterAt)
+		startSample := int((shatterAt + late) * audioSampleRate)
+		freq, amp := randRange(2300, 7200), randRange(0.012, 0.045)*(1-0.7*late/(implodeAt-shatterAt))
+		for k := 0; k < int(0.22*audioSampleRate) && startSample+k < totalSamples; k++ {
+			lt := float64(k) * dt
+			buf[startSample+k] += float32(amp * math.Sin(2*math.Pi*freq*lt) * math.Exp(-lt*19) * min(1.0, lt/0.002))
+		}
 	}
 
 	// 3) 树顶伯利恒之星点亮瞬间的璀璨风铃和弦收尾

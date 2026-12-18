@@ -439,6 +439,55 @@ func TestAssemblyResizeAndClimb(t *testing.T) {
 	}
 }
 
+func TestTreeShattersAndSnapsBack(t *testing.T) {
+	if !(waveEndAt < shatterAt && shatterAt < implodeAt && implodeAt < starIgnition) {
+		t.Fatal("the tree must form, shatter, hang and implode before the star ignites")
+	}
+	prev := 0.0
+	for step := 0; step <= 2000; step++ {
+		tm := shatterAt - 0.2 + float64(step)*0.001
+		amount := shatterAmount(tm)
+		if amount < 0 || amount > 1 || math.Abs(amount-prev) > 0.02 {
+			t.Fatalf("shatter jumps or leaves [0,1] at %.3fs: %v -> %v", tm, prev, amount)
+		}
+		if tm > implodeAt && tm < starIgnition && amount > prev {
+			t.Fatalf("the implosion moves outwards at %.3fs", tm)
+		}
+		prev = amount
+	}
+	if shatterAmount(shatterAt) != 0 || shatterAmount(starIgnition) != 0 || shatterAmount(implodeAt) < 0.95 {
+		t.Fatal("the tree should be whole at the blast and at ignition, and fully apart as the implosion starts")
+	}
+
+	scene := newTreeScene(false, 0, 0, false, nil)
+	hang := scene.gatherFrameAt(implodeAt - 0.05)
+	lit := scene.gatherFrameAt(starIgnition + 0.01)
+	apart, flashed := 0, 0
+	for i := range scene.treeParticles {
+		p := &scene.treeParticles[i]
+		p.gatherTo(&hang)
+		if p.landed {
+			t.Fatalf("particle %d counts as seated while the tree is in pieces", i)
+		}
+		if math.Hypot(math.Hypot(p.x-p.tx, p.y-p.ty), p.z-p.tz) > 60 {
+			apart++
+		}
+		p.gatherTo(&lit)
+		if p.kind == kindOrnament {
+			continue
+		}
+		if p.x != p.tx || p.y != p.ty || p.z != p.tz || !p.landed {
+			t.Fatalf("particle %d is not back in place when the star ignites", i)
+		}
+		if p.landFlash > 0.9 {
+			flashed++
+		}
+	}
+	if n := len(scene.treeParticles); apart < n*7/10 || flashed < n*8/10 {
+		t.Fatalf("of %d particles only %d flew apart and %d flashed on the snap", n, apart, flashed)
+	}
+}
+
 func TestStageGoesDarkThenLightsUpFromTheStar(t *testing.T) {
 	scene := newTreeScene(false, 0, 0, false, nil)
 	if radius, level, ambient := scene.stageLight(); radius != 0 || level != stageFloor || ambient != stageFloor {
@@ -556,7 +605,7 @@ func TestGatherTimeline(t *testing.T) {
 			if d := dist(at(scene, p, 0), start[i]); d > 1e-6 {
 				t.Fatalf("%s: particle %d starts %v away from where the gather found it", name, i, d)
 			}
-			edges := []float64{p.pullT0, p.pullT1, p.landT, p.landT + p.settleDur}
+			edges := []float64{p.pullT0, p.pullT1, p.landT, p.landT + p.settleDur, shatterAt, implodeAt, starIgnition}
 			if p.kind == kindOrnament {
 				if !(p.burstT0 >= starIgnition && p.burstT0 < p.burstT1 && p.burstT1 < gatherDoneAt) {
 					t.Fatalf("%s: ornament %d bursts %v..%v outside the ignition cascade", name, i, p.burstT0, p.burstT1)

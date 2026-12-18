@@ -55,10 +55,11 @@ const (
 	stairTurns      = 5.5
 	gatherPrelude   = 0.85
 	stairClimbDur   = 3.05
-	gatherHold      = 0.24
 	gatherWaveExp   = 1.6
 	waveEndAt       = gatherPrelude + stairClimbDur
-	starIgnition    = waveEndAt + gatherHold
+	shatterAt       = waveEndAt + 0.38
+	implodeAt       = shatterAt + 0.82
+	starIgnition    = implodeAt + 0.44
 	igniteSweepDur  = 0.95
 	stageFloor      = 0.09
 	stageRevealDur  = 1.6
@@ -485,6 +486,8 @@ type treeParticle struct {
 	pullT1      float64
 	landT       float64
 	swirl       float64
+	bx, by, bz  float64
+	btwist      float64
 	burstT0     float64
 	burstT1     float64
 	heat        float64
@@ -628,6 +631,8 @@ type treeScene struct {
 	sleigh          reindeerSleighState
 	starFlashed     bool
 	lakeRinged      bool
+	shatterFired    bool
+	shatterPulse    float64
 	ignitePulse     float64
 	blastX, blastY  float64
 
@@ -830,9 +835,9 @@ func (s *treeScene) ensureSize(w, h float64) {
 	s.initSnow()
 	if math.Abs(s.budgetScale-s.activeBudget) >= 0.16 {
 		// A density change must not skip the intro or retrigger the star chord.
-		elapsed, scattered, flashed, ringed := s.assembleTime, s.scattered, s.starFlashed, s.lakeRinged
+		elapsed, scattered, flashed, ringed, fired := s.assembleTime, s.scattered, s.starFlashed, s.lakeRinged, s.shatterFired
 		s.createTree(s.assemblePending)
-		s.assembleTime, s.scattered, s.starFlashed, s.lakeRinged = elapsed, scattered, flashed, ringed
+		s.assembleTime, s.scattered, s.starFlashed, s.lakeRinged, s.shatterFired = elapsed, scattered, flashed, ringed, fired
 		if scattered {
 			for i := range s.treeParticles {
 				p := &s.treeParticles[i]
@@ -1524,11 +1529,36 @@ func (s *treeScene) stageLight() (radius, level, ambient float64) {
 	return 0, level, level
 }
 
+func shatterCharge(t float64) float64 {
+	if t >= shatterAt {
+		return 0
+	}
+	return smoothStep01((t - (waveEndAt - 0.1)) / (shatterAt - waveEndAt + 0.1))
+}
+
 func gatherCharge(t float64) float64 {
 	if t >= starIgnition {
 		return 0
 	}
-	return smoothStep01((t - (waveEndAt - 0.12)) / (starIgnition - waveEndAt + 0.12))
+	return smoothStep01((t - implodeAt) / (starIgnition - implodeAt))
+}
+
+func shatterAmount(t float64) float64 {
+	const rise = 0.085
+	switch {
+	case t <= shatterAt || t >= starIgnition:
+		return 0
+	case t < implodeAt:
+		u := t - shatterAt
+		return (1 - math.Exp(-u/rise)) * (0.84 + 0.16*u/(implodeAt-shatterAt))
+	default:
+		v := (t - implodeAt) / (starIgnition - implodeAt)
+		return (1 - math.Exp(-(implodeAt-shatterAt)/rise)) * (1 - math.Pow(v, 2.6))
+	}
+}
+
+func shatterHang(t float64) float64 {
+	return smoothStep01((t-shatterAt)/0.3) * (1 - smoothStep01((t-implodeAt)/0.3))
 }
 
 // gatherCamera 返回汇聚期间主窗口镜头的缩放倍率与自转倍率：先略微拉远再缓慢推近，
@@ -1540,7 +1570,7 @@ func (s *treeScene) gatherCamera() (zoomMul, spinMul float64) {
 	t := s.assembleTime
 	if t < starIgnition {
 		back := smoothStep01(t/0.7) * (1 - smoothStep01((t-0.7)/(starIgnition-0.7)))
-		return 1 - 0.065*back, (1 + 1.5*smoothStep01(gatherWaveAt(t)*1.6)) * (1 - 0.92*gatherCharge(t))
+		return 1 - 0.065*back, (1 + 1.5*smoothStep01(gatherWaveAt(t)*1.6)) * (1 - 0.85*shatterHang(t)) * (1 - 0.92*gatherCharge(t))
 	}
 	k := t - starIgnition
 	return 1 + 0.035*math.Exp(-k*4.5)*(1-math.Exp(-k*45)), 1 - 0.8*math.Exp(-k*2.2)
@@ -1605,10 +1635,11 @@ func (p *treeParticle) driftPos(cosO, sinO, blend float64) (x, y, z float64) {
 type gatherFrame struct {
 	t, waveS, alpha, blend, wobble float64
 	orbitCos, orbitSin             float64
+	shatter                        float64
 }
 
 func (s *treeScene) gatherFrameAt(t float64) gatherFrame {
-	gf := gatherFrame{t: t, waveS: gatherWaveAt(t), alpha: 1, blend: s.driftBlend(t), wobble: 1}
+	gf := gatherFrame{t: t, waveS: gatherWaveAt(t), alpha: 1, blend: s.driftBlend(t), wobble: 1, shatter: shatterAmount(t)}
 	if s.gatherFresh {
 		gf.alpha = smoothStep01(t / 0.5)
 	}
@@ -1645,6 +1676,12 @@ func (p *treeParticle) gatherTo(gf *gatherFrame) {
 			d := (settleElapsed - 0.7*p.settleDur) / 0.11
 			p.landFlash = math.Exp(-d * d)
 		}
+		if snap := gf.t - starIgnition; snap >= 0 && snap < 1.8 {
+			p.heat = max(p.heat, math.Exp(-snap/0.30))
+			d := snap / 0.12
+			p.landFlash = max(p.landFlash, math.Exp(-d*d))
+		}
+		p.shatterBy(gf)
 		return
 	}
 	fx, fy, fz := p.driftPos(gf.orbitCos, gf.orbitSin, gf.blend)
@@ -1691,7 +1728,23 @@ func (p *treeParticle) burstTo(gf *gatherFrame) {
 		ex, ey, ez := p.pathPos(p.targetS)
 		p.x, p.y, p.z = ex*(1-e), ey+(starY-ey)*e, ez*(1-e)
 		p.flightSpeed, p.heat, p.absorb = 1, 1, e
+		p.shatterBy(gf)
 	}
+}
+
+func (p *treeParticle) shatterBy(gf *gatherFrame) {
+	s := gf.shatter
+	if s <= 0 {
+		return
+	}
+	sin, cos := math.Sincos(p.btwist * s)
+	x, z := p.x+p.bx*s, p.z+p.bz*s
+	p.x, p.y, p.z = x*cos-z*sin, p.y+p.by*s, x*sin+z*cos
+	out := min(1.0, 3*s)
+	p.landed = p.landed && s < 0.02
+	p.flightSpeed = max(0.35*out, p.flightSpeed*(1-out))
+	p.heat = max(p.heat, 0.75*min(1.0, 2*s))
+	p.absorb *= 1 - out
 }
 
 func (s *treeScene) prepareSpiralGather(fresh, withSound bool) {
@@ -1701,12 +1754,14 @@ func (s *treeScene) prepareSpiralGather(fresh, withSound bool) {
 	s.assembleTime = 0
 	s.starFlashed = false
 	s.lakeRinged = false
+	s.shatterFired = false
+	s.shatterPulse = 0
 	s.ignitePulse = 0
 	s.spiralSparkles = s.spiralSparkles[:0]
 
-	spreadR, spreadY, minPull := 1.0, 1.0, 0.12
+	spreadR, spreadY, minPull, blast := 1.0, 1.0, 0.12, 1.0
 	if s.isWidget {
-		spreadR, spreadY = 0.55, 1.3
+		spreadR, spreadY, blast = 0.55, 1.3, 0.5
 	}
 	if s.gatherFromTree {
 		minPull = 0.4
@@ -1773,6 +1828,22 @@ func (s *treeScene) prepareSpiralGather(fresh, withSound bool) {
 		for p.swirl < 0.3*math.Pi {
 			p.swirl += 2 * math.Pi
 		}
+
+		dirX, dirY, dirZ := p.tx+randRange(-40, 40), p.ty-30+randRange(-40, 40), p.tz+randRange(-40, 40)
+		reach := 130 + 420*math.Pow(rand.Float64(), 1.5)
+		p.btwist = randRange(0.25, 0.7)
+		switch p.kind {
+		case kindOrnament:
+			a := randRange(0, math.Pi*2)
+			dirX, dirY, dirZ = math.Cos(a), randRange(-0.45, 0.95), math.Sin(a)
+			reach = randRange(300, 640)
+		case kindGift, kindGiftRibbon:
+			reach, p.btwist = randRange(18, 46), 0.06
+		case kindStar:
+			reach = randRange(90, 260)
+		}
+		norm := max(1e-6, math.Hypot(math.Hypot(dirX, dirY), dirZ))
+		p.bx, p.by, p.bz = dirX/norm*reach*blast, dirY/norm*reach*blast, dirZ/norm*reach*blast
 	}
 
 	// Wait for the first visible frame so window setup cannot consume the intro.
@@ -2322,6 +2393,10 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	if s.ignitePulse < 0.004 {
 		s.ignitePulse = 0
 	}
+	s.shatterPulse *= math.Exp(-5.0 * dt)
+	if s.shatterPulse < 0.004 {
+		s.shatterPulse = 0
+	}
 
 	if s.audio != nil {
 		mb := s.audio.MusicBeat()
@@ -2535,12 +2610,12 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 
 	// 树身核心辉光 + 底座三层全息星环 + 八音盒光波 + 礼盒接地柔光
 	if !s.scattered {
-		formFade := smoothStep01(gatherWaveAt(s.assembleTime) * 1.25)
+		formFade := smoothStep01(gatherWaveAt(s.assembleTime)*1.25) * (1 - 0.9*shatterAmount(s.assembleTime))
 		stageFade := 1.0
 		if s.gatherFresh {
 			stageFade = smoothStep01(s.assembleTime / 0.7)
 		}
-		igniteGlow := 1.0 + s.ignitePulse*0.9
+		igniteGlow := 1.0 + s.ignitePulse*0.9 + 0.8*shatterCharge(s.assembleTime) + 0.8*s.shatterPulse
 		// 仅在深底挂件模式下铺极淡暗晕；浅色/白底模式改用贴合圆锥轮廓的极柔主题色树冠内衬，饱满立体无灰污
 		if s.isWidget {
 			if !s.lightBgBoost {
@@ -2870,6 +2945,10 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	if !s.scattered && s.assembleTime >= starIgnition && s.assembleTime < starIgnition+igniteSweepDur+0.4 {
 		igniteFront = (s.assembleTime - starIgnition) / igniteSweepDur
 	}
+	chargeUp := 0.0
+	if !s.scattered {
+		chargeUp = shatterCharge(s.assembleTime)
+	}
 	starLight := 0.0
 	if !s.scattered && !s.useLightPalette() {
 		starLight = smoothStep01((s.assembleTime - starIgnition) / 0.5)
@@ -2968,7 +3047,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		if specFlare {
 			specMul = 1.24
 		}
-		waveMul := 1.0 + p.waveFlash*0.30 + openExpand*0.09 + flash*0.42
+		waveMul := 1.0 + p.waveFlash*0.30 + openExpand*0.09 + flash*0.42 + chargeUp*(0.14+0.12*math.Sin(s.time*38+p.phase))
 		sz := max(1.5, p.size*p.pscale*depthSize*ribbonBoost*auroraBoost*dofExpand*tipSize*specMul*waveMul)
 		if s.useLightPalette() {
 			sz *= 1.16
@@ -3012,7 +3091,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			boostA = 1.08
 		}
 		a := min(1.0, twinkle*baseAlpha*ribbonAlpha*depthAlpha*tipDamp*boostA*p.visAlpha*(1+p.lumBias))
-		a = min(1.0, a*(1+1.1*flash)+0.25*flash*p.visAlpha)
+		a = min(1.0, a*(1+1.1*flash+0.35*chargeUp)+0.25*flash*p.visAlpha)
 		col := p.color
 		// 树顶星的暖光洒在上层树冠
 		if starLight > 0 && p.hNorm < 0.38 && (p.kind == kindLeaf || p.kind == kindSnowCluster) {
@@ -3109,7 +3188,38 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	}
 
 	// 树顶伯利恒之星辉光（电影级变形镜头横向光晕 + 主十字星芒 + 对角反旋星芒）
-	if !s.scattered && s.assembleTime > waveEndAt-0.12 && s.assembleTime < starIgnition {
+	if !s.scattered && s.assembleTime > waveEndAt-0.1 && s.assembleTime < implodeAt {
+		if sx, sy, sc, _, _, ok := s.project(0, -30, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
+			reach := 430.0
+			if s.isWidget {
+				reach = 240.0
+			}
+			if charge := shatterCharge(s.assembleTime); charge > 0 {
+				for k := 0; k < 2; k++ {
+					c := clampFloat(charge*1.4-float64(k)*0.4, 0, 1)
+					ringR := float32((reach*(1-c*c) + 60) * sc)
+					s.pushQuad(float32(sx), float32(sy), ringR, ringR, vis.star[1+k], float32(0.5*c), spriteRing, 0, glowMode)
+				}
+			}
+			if !s.shatterFired && s.assembleTime >= shatterAt {
+				s.shatterFired = true
+				if s.assembleTime < shatterAt+0.4 {
+					s.shatterPulse = 1
+					if !s.isWidget {
+						s.spawnShockWave(sx, sy, 40, max(w, h)*0.66, 980, 0.95, 0, vis.star[1])
+						s.spawnShockWave(sx, sy, 20, max(w, h)*0.42, 560, 0.70, 0, vis.ring)
+						s.spawnSoftBloom(sx-ox, sy-oy)
+					}
+				}
+			}
+			if s.shatterPulse > 0.02 {
+				flashR := float32((reach*0.35 + reach*0.6*(1-s.shatterPulse)) * sc)
+				s.pushQuad(float32(sx), float32(sy), flashR, flashR, vis.star[2], float32(0.5*s.shatterPulse), spriteSoftDisc, 0, glowMode)
+				s.pushQuad(float32(sx), float32(sy), flashR*2.6, flashR*0.16, vis.star[1], float32(0.7*s.shatterPulse), spriteAnamorphic, 0, glowMode)
+			}
+		}
+	}
+	if !s.scattered && s.assembleTime > implodeAt && s.assembleTime < starIgnition {
 		if sx, sy, sc, _, _, ok := s.project(0, topY-22, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
 			charge := gatherCharge(s.assembleTime)
 			reach := 150.0
@@ -3223,11 +3333,15 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		blastR = 22 + 540*(1-math.Exp(-1.6*blastT))/1.6
 		blastPush = 7.5 * math.Exp(-2.2*blastT)
 	}
+	snowFlow := frameScale
+	if !s.scattered {
+		snowFlow *= 1 - 0.85*shatterHang(s.assembleTime)
+	}
 	for i := 0; i < len(s.snowParticles); i += snowStep {
 		sn := &s.snowParticles[i]
 		windMul := 0.55 + sn.r*0.18
-		sn.y += (sn.vy + s.hand.windY*windMul*0.45) * frameScale
-		sn.x += (sn.vx + s.hand.windX*windMul + math.Sin(s.time*sn.sway+sn.phase)*0.45) * frameScale
+		sn.y += (sn.vy + s.hand.windY*windMul*0.45) * snowFlow
+		sn.x += (sn.vx + s.hand.windX*windMul + math.Sin(s.time*sn.sway+sn.phase)*0.45) * snowFlow
 		if blastPush > 0.05 {
 			dx, dy := sn.x-s.blastX, sn.y-s.blastY
 			if dist := math.Hypot(dx, dy); dist > 1 {
@@ -3361,21 +3475,25 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		gain, dim := 0.85*(1-eco*0.7), 0.0
 		if !s.scattered {
 			if s.assembleTime < starIgnition {
-				dim = 0.30 * gatherCharge(s.assembleTime)
+				dim = 0.22*shatterCharge(s.assembleTime) + 0.30*gatherCharge(s.assembleTime)
 			} else {
 				dim = 0.30 * math.Exp(-(s.assembleTime-starIgnition)/0.22)
 			}
 		}
-		if gain > 0.02 || dim > 0.004 || s.ignitePulse > 0.004 {
+		flash, flashY := s.ignitePulse, topY-22.0
+		if 0.8*s.shatterPulse > flash {
+			flash, flashY = 0.8*s.shatterPulse, -30.0
+		}
+		if gain > 0.02 || dim > 0.004 || flash > 0.004 {
 			starX, starY := 0.5, 0.2
-			if sx, sy, _, _, _, ok := s.project(0, topY-22, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
+			if sx, sy, _, _, _, ok := s.project(0, flashY, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
 				starX, starY = (sx-ox)/w, (sy-oy)/h
 			}
 			s.postVals.
 				Float(s.uPostGain, float32(gain)).
 				Float(s.uPostReach, float32(0.46*s.viewZoom/0.76)).
 				Float(s.uPostDim, float32(dim)).
-				Float(s.uPostFlash, float32(s.ignitePulse)).
+				Float(s.uPostFlash, float32(flash)).
 				Vec2(s.uPostCenter, float32(starX), float32(starY)).
 				Vec3(s.uPostTint, vis.star[2].r, vis.star[2].g, vis.star[2].b).
 				Vec3(s.uPostSkyTop, vis.bgTop.r*float32(skyLevel), vis.bgTop.g*float32(skyLevel), vis.bgTop.b*float32(skyLevel)).
