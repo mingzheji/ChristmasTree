@@ -11,6 +11,7 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,7 +28,8 @@ import (
 const (
 	maxTreePhotos    = 24
 	photoStoreSide   = 1600
-	photoThumbSide   = 512
+	photoCardSide    = 512
+	photoCorner      = 0.045
 	photoMaxFileSize = 80 << 20
 	photoMaxPixels   = 100_000_000
 )
@@ -35,10 +37,10 @@ const (
 var errPhotoSize = errors.New("photo is empty or too large")
 
 type treePhoto struct {
-	id    string
-	data  []byte
-	thumb *ui.Bitmap
-	w, h  int
+	id   string
+	data []byte
+	card *ui.Bitmap
+	w, h int
 }
 
 type photoLibrary struct {
@@ -252,7 +254,38 @@ func (l *photoLibrary) fullBitmap(ph *treePhoto, load bool, ready func()) *ui.Bi
 
 func newTreePhoto(id string, data []byte, picture image.Image) *treePhoto {
 	b := picture.Bounds()
-	return &treePhoto{id: id, data: data, thumb: ui.NewBitmap(shrinkToRGBA(picture, photoThumbSide)), w: b.Dx(), h: b.Dy()}
+	return &treePhoto{id: id, data: data, card: ui.NewBitmap(photoCardImage(picture)), w: b.Dx(), h: b.Dy()}
+}
+
+func photoCardAspect(w, h int) float64 {
+	return clampFloat(float64(w)/float64(max(1, h)), photoMinAspect, photoMaxAspect)
+}
+
+func photoCardImage(picture image.Image) *image.RGBA {
+	b := picture.Bounds()
+	w, h := b.Dx(), b.Dy()
+	cw, ch := w, h
+	if aspect := photoCardAspect(w, h); float64(w) > float64(h)*aspect {
+		cw = max(1, int(math.Round(float64(h)*aspect)))
+	} else {
+		ch = max(1, int(math.Round(float64(w)/aspect)))
+	}
+	x0, y0 := b.Min.X+(w-cw)/2, b.Min.Y+(h-ch)/2
+	card := shrinkToRGBA(picture, image.Rect(x0, y0, x0+cw, y0+ch), photoCardSide)
+	radius := photoCorner * float64(max(card.Rect.Dx(), card.Rect.Dy()))
+	cw, ch = card.Rect.Dx(), card.Rect.Dy()
+	for y := 0; y < min(int(math.Ceil(radius)), ch/2); y++ {
+		for x := 0; x < min(int(math.Ceil(radius)), cw/2); x++ {
+			cover := clampFloat(radius+0.5-math.Hypot(radius-float64(x)-0.5, radius-float64(y)-0.5), 0, 1)
+			for _, at := range [4][2]int{{x, y}, {cw - 1 - x, y}, {x, ch - 1 - y}, {cw - 1 - x, ch - 1 - y}} {
+				px := card.Pix[card.PixOffset(at[0], at[1]):][:4]
+				for i := range px {
+					px[i] = uint8(float64(px[i])*cover + 0.5)
+				}
+			}
+		}
+	}
+	return card
 }
 
 func preparePhoto(raw []byte) (*image.RGBA, error) {
@@ -267,15 +300,14 @@ func preparePhoto(raw []byte) (*image.RGBA, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := shrinkToRGBA(picture, photoStoreSide)
+	out := shrinkToRGBA(picture, picture.Bounds(), photoStoreSide)
 	if o := jpegOrientation(raw); o > 1 {
 		out = orientRGBA(out, o)
 	}
 	return out, nil
 }
 
-func shrinkToRGBA(src image.Image, maxSide int) *image.RGBA {
-	b := src.Bounds()
+func shrinkToRGBA(src image.Image, b image.Rectangle, maxSide int) *image.RGBA {
 	sw, sh := b.Dx(), b.Dy()
 	dw, dh := sw, sh
 	if sw > maxSide || sh > maxSide {

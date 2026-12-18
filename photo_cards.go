@@ -9,8 +9,8 @@ import (
 
 const (
 	photoGoldenAngle = 2.399963229728653
-	photoMinAspect   = 0.62
-	photoMaxAspect   = 1.60
+	photoMinAspect   = 0.5625
+	photoMaxAspect   = 1.7778
 )
 
 type photoCard struct {
@@ -96,7 +96,7 @@ func (s *treeScene) syncPhotoCards() {
 			tilt:   randRange(-0.07, 0.07),
 			yaw:    randRange(-0.18, 0.18),
 			phase:  randRange(0, math.Pi*2),
-			aspect: clampFloat(float64(ph.w)/float64(max(1, ph.h)), photoMinAspect, photoMaxAspect),
+			aspect: photoCardAspect(ph.w, ph.h),
 			bornAt: s.photoClock,
 		})
 	}
@@ -292,22 +292,23 @@ func (s *treeScene) hasBackPhotos() bool {
 	return false
 }
 
-func (s *treeScene) paintPhoto(p *ui.Painter, bmp *ui.Bitmap, cx, cy, long, aspect, scaleX, roll, alpha, shade float64, back bool) {
+func (s *treeScene) paintPhoto(p *ui.Painter, bmp *ui.Bitmap, card bool, cx, cy, long, aspect, scaleX, roll, alpha, shade float64, back bool) {
 	w, h := photoBox(long, aspect)
 	if alpha < 0.01 || w*scaleX < 1 || h < 2 {
 		return
 	}
 	box := ui.Rect{X: float32(cx - w/2), Y: float32(cy - h/2), W: float32(w), H: float32(h)}
-	radius := float32(clampFloat(long*0.045, 1.5, 12))
+	src, radius := ui.Rect{}, float32(long*photoCorner)
+	if !card {
+		bw, bh := bmp.Size()
+		src, radius = photoCrop(bw, bh, aspect), 0
+	}
 	lit := uint8(255 * shade)
 	paint := func() {
 		if s.forceShaders || p.Accelerated() {
 			p.Shadow(box, radius, 0, float32(long*0.035), float32(long*0.14), 0, ui.RGBA(0, 0, 0, float32(0.55*alpha)))
 		}
-		bw, bh := bmp.Size()
-		p.Clip(box, radius, func() {
-			p.ImageRegion(bmp, photoCrop(bw, bh, aspect), box, ui.ImageOptions{FlipX: back, Tint: ui.RGBA(lit, lit, lit, float32(alpha))})
-		})
+		p.ImageRegion(bmp, src, box, ui.ImageOptions{FlipX: back, Tint: ui.RGBA(lit, lit, lit, float32(alpha))})
 	}
 	if roll == 0 && scaleX == 1 {
 		paint()
@@ -322,7 +323,7 @@ func (s *treeScene) drawPhotoCards(p *ui.Painter, front bool) {
 		if !c.shown || c.front != front || c.focus > 0.001 {
 			continue
 		}
-		s.paintPhoto(p, c.photo.thumb, c.px, c.py, c.long*c.pscale, c.aspect, max(math.Abs(c.facing), 0.03), c.roll, c.alpha, c.shade, c.facing < 0)
+		s.paintPhoto(p, c.photo.card, true, c.px, c.py, c.long*c.pscale, c.aspect, max(math.Abs(c.facing), 0.03), c.roll, c.alpha, c.shade, c.facing < 0)
 	}
 }
 
@@ -342,14 +343,14 @@ func (s *treeScene) drawPhotoFocus(p *ui.Painter, r ui.Rect) {
 				continue
 			}
 			e := c.focus * c.focus * (3 - 2*c.focus)
-			aspect := clampFloat(float64(c.photo.w)/float64(max(1, c.photo.h)), 0.42, 2.4)
+			open := clampFloat(float64(c.photo.w)/float64(max(1, c.photo.h)), 0.42, 2.4)
 			from, facing := c.long*c.pscale, max(math.Abs(c.facing), 0.03)
-			bmp := c.photo.thumb
+			bmp, card, aspect := c.photo.card, true, c.aspect
 			if full := s.photoLib.fullBitmap(c.photo, c.photo == s.focusPhoto, s.onPhotoFocus); full != nil && c.focus > 0.15 {
-				bmp = full
+				bmp, card, aspect = full, false, c.aspect+(open-c.aspect)*e
 			}
-			s.paintPhoto(p, bmp, c.px+(midX-c.px)*e, c.py+(midY-c.py)*e, from+(photoFitLong(aspect, maxW, maxH)-from)*e,
-				c.aspect+(aspect-c.aspect)*e, facing+(1-facing)*e, c.roll*(1-e), 1, 1, false)
+			s.paintPhoto(p, bmp, card, c.px+(midX-c.px)*e, c.py+(midY-c.py)*e, from+(photoFitLong(open, maxW, maxH)-from)*e,
+				aspect, facing+(1-facing)*e, c.roll*(1-e), 1, 1, false)
 		}
 	}
 }

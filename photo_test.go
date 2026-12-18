@@ -135,9 +135,33 @@ func TestPhotoLibraryImportsShrinksAndPersists(t *testing.T) {
 	if photos[0].w != photoStoreSide || photos[0].h != photoStoreSide*2000/3000 {
 		t.Fatalf("a 3000x2000 photo should be stored %d wide with its shape kept, got %dx%d", photoStoreSide, photos[0].w, photos[0].h)
 	}
-	if tw, th := photos[0].thumb.Size(); tw != photoThumbSide || th != photoThumbSide*2000/3000 {
-		t.Fatalf("the card bitmap should be %d wide, got %dx%d", photoThumbSide, tw, th)
+	if tw, th := photos[0].card.Size(); tw != photoCardSide || th != photoCardSide*2000/3000 {
+		t.Fatalf("the card bitmap should be %d wide, got %dx%d", photoCardSide, tw, th)
 	}
+	card := photoCardImage(image.NewRGBA(image.Rect(0, 0, 900, 600)))
+	if card.Rect.Dx() != photoCardSide || card.Rect.Dy() != photoCardSide*600/900 {
+		t.Fatalf("a 3:2 photo should keep its shape as a card, got %v", card.Rect)
+	}
+	wide, tall := photoCardImage(image.NewRGBA(image.Rect(0, 0, 2400, 600))), photoCardImage(image.NewRGBA(image.Rect(40, 10, 340, 1210)))
+	if wide.Rect.Dx() != photoCardSide || absInt(wide.Rect.Dy()-288) > 1 || absInt(tall.Rect.Dx()-288) > 1 || tall.Rect.Dy() != photoCardSide {
+		t.Fatalf("a panorama and a tall strip should be cropped to 16:9 cards, got %v and %v", wide.Rect, tall.Rect)
+	}
+	white := image.NewRGBA(image.Rect(0, 0, 400, 300))
+	for i := range white.Pix {
+		white.Pix[i] = 255
+	}
+	lit := photoCardImage(white)
+	for _, at := range []image.Point{{0, 0}, {399, 0}, {0, 299}, {399, 299}} {
+		if a := lit.RGBAAt(at.X, at.Y).A; a != 0 {
+			t.Fatalf("the card's corner at %v should be cut round, its alpha is %d", at, a)
+		}
+	}
+	for _, at := range []image.Point{{200, 0}, {0, 150}, {399, 150}, {200, 299}, {30, 30}, {200, 150}} {
+		if c := lit.RGBAAt(at.X, at.Y); c != (color.RGBA{255, 255, 255, 255}) {
+			t.Fatalf("only the corners of a card are cut, but %v is %v", at, c)
+		}
+	}
+
 	stored, err := jpeg.Decode(bytes.NewReader(photos[0].data))
 	if err != nil || stored.Bounds().Dx() != photoStoreSide {
 		t.Fatalf("the stored photo is not a %d wide JPEG: %v", photoStoreSide, err)
