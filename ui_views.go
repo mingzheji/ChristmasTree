@@ -112,6 +112,10 @@ func (m *mainViewState) registerShortcuts(c *ui.Context) {
 		m.scene.replay()
 		m.showToast("重播螺旋星尘汇聚", false)
 	})
+	c.OnWindowShortcut(0, ui.KeyB, func() {
+		m.scene.scatter()
+		m.showToast("化作银河星云", false)
+	})
 	c.OnWindowShortcut(0, ui.KeyS, func() {
 		on := m.ctrl.sound.ToggleSfx()
 		if on {
@@ -348,11 +352,8 @@ func (m *mainViewState) view(c *ui.Context) {
 							m.scene.replay()
 							m.showToast("重播螺旋星尘汇聚", false)
 						}
-						if hudButton(c, "btn-scatter", "化作银河星云", m.scene.scattered, "将圣诞树粒子散开为银河星云") {
-							m.scene.markInteraction()
-							m.scene.scattered = true
-							m.scene.spawnShockWave(m.scene.width*0.5, m.scene.height*0.48, 30, max(m.scene.width, m.scene.height)*0.5, 650, 0.78, 0.85, m.scene.curVis.star[1])
-							m.ctrl.sound.PlayScatter(false)
+						if hudButton(c, "btn-scatter", "化作银河星云", m.scene.scattered, "将圣诞树粒子散开为银河星云 (B)") {
+							m.scene.scatter()
 						}
 					})
 

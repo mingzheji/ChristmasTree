@@ -63,6 +63,13 @@ func TestMainButtonsClickable(t *testing.T) {
 		t.Fatal("H should bring up the panel and the title")
 	}
 
+	if tr.Key(0, ui.KeyB); !mv.scene.scattered || mv.toastText != "化作银河星云" {
+		t.Fatalf("B should scatter the tree into the nebula and say so, got scattered=%v toast=%q", mv.scene.scattered, mv.toastText)
+	}
+	if tr.Key(0, ui.KeyR); mv.scene.scattered {
+		t.Fatal("R should gather the nebula back into the tree")
+	}
+
 	if err := tr.Click("化作银河星云"); err != nil {
 		t.Fatalf("click 化作银河星云 failed: %v", err)
 	}
@@ -105,6 +112,9 @@ func TestWidgetCornersTransparentAndButtonsClickable(t *testing.T) {
 	defer ctrl.sound.StopAll()
 	wv := newWidgetViewState(ctrl)
 	wv.scene.paused = true
+	wv.scene.snowCount = 0
+	wv.scene.initSnow()
+	wv.scene.groundRipples = wv.scene.groundRipples[:0]
 
 	tr := ui.NewTester(wv.view, 360, 460)
 	img := tr.Image()
@@ -668,6 +678,80 @@ func TestGatherCameraIsContinuousAndSettles(t *testing.T) {
 	widget.assembleTime = 1.5
 	if widget.gatherCamera() != rest {
 		t.Fatal("the desktop widget must not move the camera")
+	}
+}
+
+func TestNebulaStaysWithinTheTreesBudget(t *testing.T) {
+	scene := newTreeScene(false, 0, 0, false, nil)
+	scene.assemblePending = false
+	scene.assembleTime = gatherDoneAt + 2
+	type load struct {
+		quads, trails int
+		fill          float64
+	}
+	var tree, burst, settled load
+	hidden, ran := 0, false
+	view := func(c *ui.Context) {
+		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+			if ran {
+				return
+			}
+			ran = true
+			measure := func() (l load) {
+				l.quads = len(scene.instRects)
+				for i, rc := range scene.instRects {
+					x0, y0 := max(rc.X, r.X), max(rc.Y, r.Y)
+					x1, y1 := min(rc.X+rc.W, r.X+r.W), min(rc.Y+rc.H, r.Y+r.H)
+					if x1 <= x0 || y1 <= y0 {
+						hidden++
+						continue
+					}
+					l.fill += float64(x1-x0) * float64(y1-y0) / float64(r.W*r.H)
+					if scene.instData[i*instanceStride+4] == spriteStreak {
+						l.trails++
+					}
+				}
+				return l
+			}
+			step := func(frames int) {
+				for i := 0; i < frames; i++ {
+					scene.lastFrameAt = p.Now().Add(-time.Second / 60)
+					scene.draw(p, r)
+				}
+			}
+			withoutPainting := func(fn func()) { p.Clip(ui.Rect{}, 0, fn) }
+			withoutPainting(func() {
+				step(60)
+				tree = measure()
+				scene.scatter()
+				for i := 0; i < 40; i++ {
+					step(1)
+					if l := measure(); l.fill > burst.fill {
+						burst = l
+					}
+				}
+				step(260)
+				settled = measure()
+			})
+		})
+	}
+	ui.NewTester(view, 1280, 780).Frame()
+
+	if !scene.scattered || tree.quads < 8000 || settled.quads < 8000 {
+		t.Fatalf("the scene did not run: %d quads as a tree, %d as a nebula", tree.quads, settled.quads)
+	}
+	if hidden != 0 {
+		t.Fatalf("%d quads were sent to the GPU though nothing of them is inside the window", hidden)
+	}
+	if burst.fill > 32 {
+		t.Fatalf("the burst into a nebula paints the window %.1f times over, which stalls the frame", burst.fill)
+	}
+	if burst.trails < 2000 {
+		t.Fatalf("the burst should still fly on trails, only %d particles have one", burst.trails)
+	}
+	if settled.fill > tree.fill*1.15 || settled.quads > tree.quads {
+		t.Fatalf("the drifting nebula should cost no more than the tree: %d quads painting %.1f windows against %d painting %.1f",
+			settled.quads, settled.fill, tree.quads, tree.fill)
 	}
 }
 

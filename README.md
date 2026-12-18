@@ -31,6 +31,7 @@ A lightweight, cross-platform **pure Go native GPU** 3D particle Christmas tree 
 | `Alt+Shift+T` | Toggle Widget Click-Through (global) |
 | `C` | Cycle Theme Palette |
 | `R` | Replay Spiral Assembly Animation & Sound |
+| `B` | Scatter the tree into a drifting nebula (`R` gathers it back) |
 | `S` | Toggle Assembly Sound Effect |
 | `M` | Toggle Christmas Music Box |
 | `N` | Play the next music box track |

@@ -505,7 +505,8 @@ type treeParticle struct {
 	rsx, rsy, rscale                float64
 	prevPSX, prevPSY                float64
 	hasPrevProj                     bool
-	screenSpeed, screenAngle        float64
+	screenSpeed, screenDX, screenDY float64
+	phaseSin, phaseCos, easeLog     float64
 
 	// 隔空手势 3D 物理力场弹簧偏移与波浪换色闪光
 	fx, fy, fz    float64
@@ -622,6 +623,8 @@ type treeScene struct {
 	musicWaves       []musicWave
 	widgetVivid      float32
 	quadDim          float32
+	viewL, viewT     float32
+	viewR, viewB     float32
 
 	time            float64
 	assembleTime    float64
@@ -803,6 +806,10 @@ func newTreeScene(isWidget bool, initialTheme int, initialZoom float64, lightBgB
 		uMoonCol:         skyShader.Uniform("MoonCol"),
 		uStage:           skyShader.Uniform("Stage"),
 		quadDim:          1,
+		viewL:            -math.MaxFloat32,
+		viewT:            -math.MaxFloat32,
+		viewR:            math.MaxFloat32,
+		viewB:            math.MaxFloat32,
 		postVals:         postShader.NewValues(),
 		uPostGain:        postShader.Uniform("Gain"),
 		uPostSkyTop:      postShader.Uniform("SkyTop"),
@@ -1936,6 +1943,15 @@ func (s *treeScene) replay() {
 	s.prepareSpiralGather(false, true)
 }
 
+func (s *treeScene) scatter() {
+	s.markInteraction()
+	s.scattered = true
+	s.spawnShockWave(s.width*0.5, s.height*0.48, 30, max(s.width, s.height)*0.5, 650, 0.78, 0.85, s.curVis.star[1])
+	if s.audio != nil {
+		s.audio.PlayScatter(s.isWidget)
+	}
+}
+
 func (s *treeScene) resetView(silent bool) {
 	s.markInteraction()
 	s.targetTiltX = defaultTiltX
@@ -2129,12 +2145,7 @@ func (s *treeScene) finishGesture() {
 			s.onToast("✦ 手势左划：切换氛围 · "+s.theme().label, false)
 		}
 	case "up":
-		s.markInteraction()
-		s.scattered = true
-		s.spawnShockWave(s.width*0.5, s.height*0.48, 30, max(s.width, s.height)*0.5, 650, 0.80, 0.85, s.curVis.star[1])
-		if s.audio != nil {
-			s.audio.PlayScatter(s.isWidget)
-		}
+		s.scatter()
 		if s.onToast != nil {
 			s.onToast("✦ 手势上划：化作银河星云", false)
 		}
@@ -2338,6 +2349,9 @@ func (s *treeScene) pushQuad(cx, cy, halfW, halfH float32, col rgb3, alpha, kind
 func (s *treeScene) pushQuadExtra(cx, cy, halfW, halfH float32, col rgb3, alpha, kind, rot, mode, extra float32) {
 	alpha *= s.quadDim
 	if alpha <= 0.004 || halfW <= 0.4 || halfH <= 0.4 {
+		return
+	}
+	if cx+halfW <= s.viewL || cx-halfW >= s.viewR || cy+halfH <= s.viewT || cy-halfH >= s.viewB {
 		return
 	}
 	if len(s.instRects) >= shader.MaxInstances {
@@ -2632,6 +2646,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	// Pass 2: 收集全部粒子与光晕到同一批 Instanced 数组中，最后一次性 GPU 绘制！
 	s.instRects = s.instRects[:0]
 	s.instData = s.instData[:0]
+	s.viewL, s.viewT, s.viewR, s.viewB = float32(ox), float32(oy), float32(ox+w), float32(oy+h)
 	frameScale := dt * 60.0
 	if s.paused {
 		frameScale = 0
@@ -2937,6 +2952,11 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	if !s.scattered && s.hand.active && s.hand.energy > 0.05 {
 		openExpand = clampFloat((s.hand.openness-0.40)/0.50, 0, 1) * s.hand.energy
 	}
+	sinO, cosO := math.Sincos(0.0045 * frameScale)
+	swaySinX, swayCosX := math.Sincos(s.time * 1.05)
+	swaySinY, swayCosY := math.Sincos(s.time * 0.85)
+	slowSinX, slowCosX := math.Sincos(s.time * 0.65)
+	slowSinY, slowCosY := math.Sincos(s.time * 0.52)
 	for idx := range s.treeParticles {
 		p := &s.treeParticles[idx]
 		if eco > 0.65 && p.nonCore && idx%2 == 1 {
@@ -2948,13 +2968,14 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		if s.scattered {
 			p.visAlpha = 1
 			if !s.paused {
-				orbit := 0.0045 * frameScale
-				cosO, sinO := math.Cos(orbit), math.Sin(orbit)
 				p.sx, p.sz = p.sx*cosO-p.sz*sinO, p.sx*sinO+p.sz*cosO
 				dx, dy, dz := p.sx-p.x, p.sy-p.y, p.sz-p.z
-				distXZ := math.Hypot(dx, dz)
+				distXZ := math.Sqrt(dx*dx + dz*dz)
 				unwind := min(0.06, distXZ*0.00018) * frameScale
-				easeStep := 1.0 - math.Pow(1.0-p.ease, frameScale)
+				if p.easeLog == 0 {
+					p.easeLog = math.Log(1.0 - p.ease)
+				}
+				easeStep := 1.0 - math.Exp(p.easeLog*frameScale)
 				p.x += dx*easeStep + dz*unwind
 				p.z += dz*easeStep - dx*unwind
 				p.y += dy * easeStep
@@ -2965,12 +2986,15 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 
 		driftBase := 1.45
-		freqX, freqY := 1.05, 0.85
+		sinTX, cosTX, sinTY, cosTY := swaySinX, swayCosX, swaySinY, swayCosY
 		if p.kind == kindGift || p.kind == kindGiftRibbon {
 			driftBase = 0.35
 		} else if p.kind == kindSnowCluster {
 			driftBase = 3.2
-			freqX, freqY = 0.65, 0.52
+			sinTX, cosTX, sinTY, cosTY = slowSinX, slowCosX, slowSinY, slowCosY
+		}
+		if p.phaseSin == 0 && p.phaseCos == 0 {
+			p.phaseSin, p.phaseCos = math.Sincos(p.phase)
 		}
 		drift := driftBase * (1.0 - p.flightSpeed)
 		if s.scattered {
@@ -2983,8 +3007,8 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		if openExpand > 0.01 && p.kind != kindGift && p.kind != kindGiftRibbon {
 			radMul = 1.0 + openExpand*0.18
 		}
-		px := p.x*radMul + p.fx + math.Sin(s.time*freqX+p.phase)*drift
-		py := p.y + p.fy + math.Cos(s.time*freqY+p.phase)*drift*0.6
+		px := p.x*radMul + p.fx + (sinTX*p.phaseCos+cosTX*p.phaseSin)*drift
+		py := p.y + p.fy + (cosTY*p.phaseCos-sinTY*p.phaseSin)*drift*0.6
 		pz := p.z*radMul + p.fz
 
 		sx, sy, sc, dp, cz, ok := s.project(px, py, pz, cosY, sinY, cosX, sinX, cx, cy, fov)
@@ -2995,10 +3019,9 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		if p.hasPrevProj && !s.paused {
 			dvx := sx - p.prevPSX
 			dvy := sy - p.prevPSY
-			spd := math.Hypot(dvx, dvy)
-			if spd < 180.0 {
-				p.screenSpeed = spd
-				p.screenAngle = math.Atan2(dvy, dvx)
+			if d2 := dvx*dvx + dvy*dvy; d2 < 180.0*180.0 {
+				p.screenSpeed = math.Sqrt(d2)
+				p.screenDX, p.screenDY = dvx, dvy
 			} else {
 				p.screenSpeed = 0
 			}
@@ -3170,10 +3193,16 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		if specFlare {
 			specMul = 1.24
 		}
-		waveMul := 1.0 + p.waveFlash*0.30 + openExpand*0.09 + flash*0.42 + chargeUp*(0.14+0.12*math.Sin(s.time*38+p.phase))
+		waveMul := 1.0 + p.waveFlash*0.30 + openExpand*0.09 + flash*0.42
+		if chargeUp > 0 {
+			waveMul += chargeUp * (0.14 + 0.12*math.Sin(s.time*38+p.phase))
+		}
 		sz := max(1.5, p.size*p.pscale*depthSize*ribbonBoost*auroraBoost*dofExpand*tipSize*specMul*waveMul)
 		if s.useLightPalette() {
 			sz *= 1.16
+		}
+		if reach := max(3.7*sz, 72.0); s.scattered && (p.psx < ox-reach || p.psx > ox+w+reach || p.psy < oy-reach || p.psy > oy+h+reach) {
+			continue
 		}
 
 		sp := spriteGlow
@@ -3279,14 +3308,23 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			meteor := p.kind == kindOrnament && gf.t >= p.burstT0 && !p.landed
 			trailing := p.flightSpeed > 0.14 && (s.scattered || idx%3 == 0 || meteor)
 			if trailing || forceActive || (s.scattered && p.screenSpeed > 4.2) {
-				streakR := clampFloat(p.screenSpeed*1.75, sz*1.85, 52.0)
-				if !s.scattered && !forceActive && !meteor {
+				reach := p.screenSpeed * 1.75
+				streakR := clampFloat(reach, sz*1.85, 52.0)
+				trailAlpha := min(0.88, a*clampFloat((p.screenSpeed-2.6)/11.0, 0.22, 0.85))
+				if s.scattered && !forceActive {
+					streakR = min(reach, 40)
+					if reach <= sz*1.2 {
+						trailAlpha = 0
+					} else if idx%3 != 0 {
+						trailAlpha *= 1 - smoothStep01((reach-16)/10)
+					}
+				} else if !forceActive && !meteor {
 					streakR = min(streakR, 26)
 				}
-				trailAlpha := min(0.88, a*clampFloat((p.screenSpeed-2.6)/11.0, 0.22, 0.85))
-				tx := p.psx - math.Cos(p.screenAngle)*streakR*0.38
-				ty := p.psy - math.Sin(p.screenAngle)*streakR*0.38
-				s.pushQuadExtra(float32(tx), float32(ty), float32(streakR), float32(streakR), col, float32(trailAlpha), spriteStreak, float32(-p.screenAngle), glowMode, extra)
+				if trailAlpha > 0.004 {
+					back := streakR * 0.38 / p.screenSpeed
+					s.pushQuadExtra(float32(p.psx-p.screenDX*back), float32(p.psy-p.screenDY*back), float32(streakR), float32(streakR), col, float32(trailAlpha), spriteStreak, float32(-math.Atan2(p.screenDY, p.screenDX)), glowMode, extra)
+				}
 			}
 		}
 		// 前景峰值闪烁宝石挂饰叠一层克制的微型横向电影光刃
