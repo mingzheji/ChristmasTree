@@ -105,7 +105,7 @@ func (s *treeScene) triggerScatterByGesture(originX, originY float64) {
 func (s *treeScene) triggerGatherByGesture(originX, originY float64) {
 	s.markInteraction()
 	fromNebula := s.scattered
-	s.replay(fromNebula)
+	s.replay()
 	s.clickTopperPulse = 1.0
 	s.spawnShockWave(originX, originY, 24, max(s.width, s.height)*0.44, 560, 0.85, 0.85, s.curVis.ring)
 	if s.onToast != nil {
@@ -308,7 +308,7 @@ func (s *treeScene) updateCameraGesture(dt, ox, oy, w, h float64) {
 	} else if fr.Gesture == "fist" && !hs.fistLatched {
 		// 2. 合上手掌/握拳 -> 星尘螺旋聚合成圣诞树
 		const fistHoldReq = 0.20
-		if s.scattered || s.assembleTime > stairClimbDur+0.9 {
+		if s.scattered || s.assembleTime > gatherDoneAt {
 			hs.holdProgress = clampFloat(hs.holdTime/fistHoldReq, 0, 1)
 			if hs.holdTime >= fistHoldReq {
 				hs.fistLatched = true

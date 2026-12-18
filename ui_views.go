@@ -95,7 +95,7 @@ func (m *mainViewState) registerShortcuts(c *ui.Context) {
 		m.scene.cycleTheme(true)
 	})
 	c.OnWindowShortcut(0, ui.KeyR, func() {
-		m.scene.replay(m.scene.scattered)
+		m.scene.replay()
 		m.showToast("重播螺旋星尘汇聚", false)
 	})
 	c.OnWindowShortcut(0, ui.KeyS, func() {
@@ -205,7 +205,7 @@ func (m *mainViewState) view(c *ui.Context) {
 					ui.Text(c, "星尘动画").FontSize(11).TextColor(colMutedText)
 					ui.Row(c).FillWidth().Gap(7).Children(func() {
 						if hudButton(c, "btn-gather", "螺旋盘旋复原", !m.scene.scattered, "重播螺旋盘旋汇聚动画与音效 (R)") {
-							m.scene.replay(m.scene.scattered)
+							m.scene.replay()
 							m.showToast("重播螺旋星尘汇聚", false)
 						}
 						if hudButton(c, "btn-scatter", "化作银河星云", m.scene.scattered, "将圣诞树粒子散开为银河星云") {
@@ -432,7 +432,7 @@ func (w *widgetViewState) registerShortcuts(c *ui.Context) {
 		w.scene.cycleTheme(true)
 	})
 	c.OnWindowShortcut(0, ui.KeyR, func() {
-		w.scene.replay(false)
+		w.scene.replay()
 		w.showToast("重播螺旋星尘汇聚", false)
 	})
 	c.OnWindowShortcut(0, ui.KeyS, func() {
@@ -545,7 +545,7 @@ func (w *widgetViewState) view(c *ui.Context) {
 							w.scene.cycleTheme(true)
 						}
 						if widgetToolBtn(c, "wt-replay", "重播", false, "重播螺旋星尘汇聚动画与音效 (R)") {
-							w.scene.replay(false)
+							w.scene.replay()
 							w.showToast("重播螺旋星尘汇聚", false)
 						}
 						musicOn := w.ctrl.sound.MusicEnabled()

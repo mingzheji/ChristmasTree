@@ -9,7 +9,10 @@ import (
 	"github.com/egoist/mygo/audio"
 )
 
-const audioSampleRate = 44100
+const (
+	audioSampleRate  = 44100
+	assembleSoundDur = 6.5
+)
 
 type melodyNote struct {
 	freq float64
@@ -477,8 +480,9 @@ func stereoRoom(mono []float32, pan float64, orbit bool) []float32 {
 	const fade = audioSampleRate / 40
 	for i, v := range mono {
 		if orbit {
-			u := min(1.0, float64(i)/(audioSampleRate*stairClimbDur))
-			pan = 0.48 * math.Cos(2*math.Pi*stairTurns*u) * (1 - u*u)
+			t := float64(i) / audioSampleRate
+			u := gatherWaveAt(t)
+			pan = 0.48 * math.Cos(2*math.Pi*stairTurns*u) * (1 - u*u) * min(1.0, t/gatherPrelude)
 		}
 		pcm[i*2] = v * float32(1-pan)
 		pcm[i*2+1] = v * float32(1+pan)
@@ -509,15 +513,14 @@ func synthAssembleSound() *audio.Sound {
 
 // Rising filtered wind, accelerating harp, then a bell chord on the star flash.
 func assemblePCM() []float32 {
-	const totalDur = 5.0
-	totalSamples := int(audioSampleRate * totalDur)
+	totalSamples := int(audioSampleRate * assembleSoundDur)
 	buf := make([]float32, totalSamples)
 	dt := 1.0 / audioSampleRate
 
 	// 1) 粉红噪声经二阶共振带通滤波器扫频（260Hz -> 2700Hz），模拟星尘盘旋上升气流
 	var b0, b1, b2 float64
-	var bpLow, bpBand float64
-	swirlEnd := int(2.78 * audioSampleRate)
+	var bpLow, bpBand, air float64
+	swirlEnd := int((waveEndAt + 0.3) * audioSampleRate)
 	for i := 0; i < swirlEnd && i < totalSamples; i++ {
 		t := float64(i) * dt
 		white := rand.Float64()*2.0 - 1.0
@@ -527,7 +530,7 @@ func assemblePCM() []float32 {
 		pink := (b0 + b1 + b2 + white*0.055) * 0.55
 
 		// 频率指数上升
-		u := clampFloat(t/2.65, 0, 1)
+		u := gatherWaveAt(t)
 		fc := 260.0 * math.Pow(2700.0/260.0, u)
 		f := 2.0 * math.Sin(math.Pi*fc*dt)
 		q := 0.24 // 1/Q ≈ 0.24 (Q ≈ 4.1)
@@ -538,14 +541,27 @@ func assemblePCM() []float32 {
 		// 柔和起承转合包络
 		var env float64
 		switch {
-		case t < 0.55:
-			env = (t / 0.55) * 0.14
-		case t < 2.05:
-			env = 0.14 + (t-0.55)/1.50*0.05
+		case t < gatherPrelude:
+			env = (t / gatherPrelude) * 0.09
+		case t < waveEndAt:
+			env = 0.09 + u*0.12
 		default:
-			env = 0.19 * math.Exp(-(t-2.05)*5.2)
+			env = 0.21 * math.Exp(-(t-waveEndAt)*16)
 		}
 		buf[i] += float32(bpBand * env)
+
+		air += (white - air) * 0.35
+		if lead := waveEndAt - t; lead > 0 && lead < 1.1 {
+			buf[i] += float32((white - air) * 0.085 * math.Exp(-lead*4.2))
+		}
+	}
+
+	droneEnd := min(totalSamples, int((waveEndAt+0.1)*audioSampleRate))
+	for i := 0; i < droneEnd; i++ {
+		t := float64(i) * dt
+		env := min(1.0, t/0.7) * min(1.0, (waveEndAt+0.1-t)/0.1) * (0.035 + 0.075*gatherWaveAt(t))
+		phase := 2 * math.Pi * 65.406 * t
+		buf[i] += float32(env * (math.Sin(phase) + 0.7*math.Sin(phase*1.5+0.4*math.Sin(t*2.1)) + 0.45*math.Sin(phase*2)))
 	}
 
 	// 2) 随螺旋加速攀升的梦境竖琴 / 钢片琴星光琶音
@@ -553,12 +569,12 @@ func assemblePCM() []float32 {
 		261.63, 329.63, 392.00, 493.88,
 		523.25, 587.33, 659.25, 739.99,
 		783.99, 987.77, 1046.50, 1174.66,
-		1318.51, 1567.98,
+		1318.51, 1479.98, 1567.98, 1975.53,
+		2093.00,
 	}
-	const totalClimb = 2.55
 	for idx, freq := range arpNotes {
 		u := float64(idx) / float64(len(arpNotes)-1)
-		tStart := 0.10 + math.Pow(u, 0.88)*totalClimb
+		tStart := gatherTimeAt(0.02 + u*0.95)
 		startSample := int(tStart * audioSampleRate)
 		noteDur := 0.92
 		peak := 0.085 + u*0.04
@@ -581,12 +597,17 @@ func assemblePCM() []float32 {
 		}
 	}
 
+	for i := int((waveEndAt - 0.02) * audioSampleRate); i < totalSamples; i++ {
+		held := float64(i)*dt - (waveEndAt - 0.02)
+		buf[i] *= float32(0.16 + 0.84*math.Exp(-held*38))
+	}
+
 	// 3) 树顶伯利恒之星点亮瞬间的璀璨风铃和弦收尾
 	chord := []float64{523.25, 783.99, 987.77, 1318.51, 1567.98, 2093.0}
 	for idx, freq := range chord {
 		tStart := starIgnition + float64(idx)*0.028
 		startSample := int(tStart * audioSampleRate)
-		amp := 0.092 / (1.0 + float64(idx)*0.18)
+		amp := 0.125 / (1.0 + float64(idx)*0.18)
 		nLen := int(2.20 * audioSampleRate)
 		for k := 0; k < nLen; k++ {
 			pos := startSample + k
@@ -604,13 +625,33 @@ func assemblePCM() []float32 {
 		}
 	}
 
+	cascade := []float64{1567.98, 1318.51, 1174.66, 987.77, 783.99, 659.25, 587.33, 523.25}
+	for idx, freq := range cascade {
+		startSample := int((starIgnition + 0.07 + float64(idx)*igniteSweepDur/float64(len(cascade))) * audioSampleRate)
+		for k := 0; k < int(0.9*audioSampleRate) && startSample+k < totalSamples; k++ {
+			lt := float64(k) * dt
+			env := min(1.0, lt/0.01) * math.Exp(-lt*5.2) * 0.052
+			w := math.Sin(2*math.Pi*freq*lt) + 0.3*math.Sin(4*math.Pi*freq*lt)*math.Exp(-lt*9)
+			buf[startSample+k] += float32(w * env)
+		}
+	}
+	for n := 0; n < 26; n++ {
+		startSample := int((starIgnition + math.Pow(rand.Float64(), 1.6)*1.5) * audioSampleRate)
+		freq, amp := randRange(2600, 6200), randRange(0.008, 0.02)
+		for k := 0; k < int(0.18*audioSampleRate) && startSample+k < totalSamples; k++ {
+			lt := float64(k) * dt
+			buf[startSample+k] += float32(amp * math.Sin(2*math.Pi*freq*lt) * math.Exp(-lt*26) * min(1.0, lt/0.003))
+		}
+	}
+
 	// The short pitch drop resolves to C2 under a sustained C3/G3.
 	for i := int(math.Round(starIgnition * audioSampleRate)); i < len(buf); i++ {
 		t := max(0.0, float64(i)*dt-starIgnition)
 		phase := 2 * math.Pi * 65.406 * t
 		strike := math.Sin(phase+8*(1-math.Exp(-22*t))) * min(1.0, t/0.012) * math.Exp(-4.3*t)
+		thump := math.Sin(phase*2+5*(1-math.Exp(-30*t))) * min(1.0, t/0.008) * math.Exp(-9*t)
 		pad := (math.Sin(phase*2) + 0.53*math.Sin(phase*3)) * min(1.0, t/0.22) * math.Exp(-1.55*t)
-		buf[i] += float32(0.19*strike + 0.11*pad)
+		buf[i] += float32(0.34*strike + 0.16*thump + 0.15*pad)
 	}
 	return stereoRoom(buf, 0, true)
 }

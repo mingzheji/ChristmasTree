@@ -48,9 +48,16 @@ const (
 	botY   = treeH * 0.45
 	floorY = botY + 34.0
 
-	stairTurns    = 5.5
-	stairClimbDur = 2.85
-	starIgnition  = stairClimbDur - 0.04
+	stairTurns      = 5.5
+	gatherPrelude   = 0.85
+	stairClimbDur   = 3.05
+	gatherHold      = 0.24
+	gatherWaveExp   = 1.6
+	waveEndAt       = gatherPrelude + stairClimbDur
+	starIgnition    = waveEndAt + gatherHold
+	igniteSweepDur  = 0.95
+	nebulaOrbitRate = 0.27
+	gatherDoneAt    = starIgnition + 0.9
 
 	defaultTiltX = 0.12
 	tiltSoftMin  = -0.22
@@ -465,6 +472,14 @@ type treeParticle struct {
 	gStartX     float64
 	gStartY     float64
 	gStartZ     float64
+	joinS       float64
+	pullT0      float64
+	pullT1      float64
+	landT       float64
+	swirl       float64
+	heat        float64
+	landFlash   float64
+	landed      bool
 
 	psx, psy, pscale, pdepth, pcamZ float64
 	rsx, rsy, rscale                float64
@@ -568,10 +583,12 @@ type treeScene struct {
 	snowCount        float64
 	paused           bool
 	scattered        bool
-	gatherNebula     bool
+	gatherFresh      bool
+	gatherFromTree   bool
 	clickThrough     bool
 	lightBgBoost     bool
 	widgetHovered    bool
+	forceShaders     bool
 
 	hoverGlow        float64
 	clickTopperPulse float64
@@ -597,6 +614,8 @@ type treeScene struct {
 	defaultZoom     float64
 	sleigh          reindeerSleighState
 	starFlashed     bool
+	lakeRinged      bool
+	ignitePulse     float64
 
 	dragging       bool
 	gesturing      bool
@@ -772,9 +791,9 @@ func (s *treeScene) ensureSize(w, h float64) {
 	s.initSnow()
 	if math.Abs(s.budgetScale-s.activeBudget) >= 0.16 {
 		// A density change must not skip the intro or retrigger the star chord.
-		elapsed, scattered, flashed := s.assembleTime, s.scattered, s.starFlashed
+		elapsed, scattered, flashed, ringed := s.assembleTime, s.scattered, s.starFlashed, s.lakeRinged
 		s.createTree(s.assemblePending)
-		s.assembleTime, s.scattered, s.starFlashed = elapsed, scattered, flashed
+		s.assembleTime, s.scattered, s.starFlashed, s.lakeRinged = elapsed, scattered, flashed, ringed
 		if scattered {
 			for i := range s.treeParticles {
 				p := &s.treeParticles[i]
@@ -1245,7 +1264,7 @@ func (s *treeScene) createTree(withSound bool) {
 	s.toVis = s.curVis
 	s.themeBlend = 1.0
 
-	s.prepareSpiralGather(false, withSound)
+	s.prepareSpiralGather(true, withSound)
 }
 
 func (s *treeScene) useLightPalette() bool {
@@ -1433,21 +1452,126 @@ func (p *treeParticle) climbProgress(start, u float64) float64 {
 	return start + (p.targetS-start)*travel
 }
 
-func getStairPos(prog, offsetA, offsetR, offsetY float64) (float64, float64, float64) {
+func gatherWaveAt(t float64) float64 {
+	return math.Pow(clampFloat((t-gatherPrelude)/stairClimbDur, 0, 1), gatherWaveExp)
+}
+
+func gatherTimeAt(waveS float64) float64 {
+	return gatherPrelude + stairClimbDur*math.Pow(clampFloat(waveS, 0, 1), 1/gatherWaveExp)
+}
+
+func easeOutBack(u, overshoot float64) float64 {
+	v := u - 1
+	return 1 + (overshoot+1)*v*v*v + overshoot*v*v
+}
+
+func stairCyl(prog, offsetA, offsetR, offsetY float64) (ang, r, y float64) {
 	clamped := clampFloat(prog, 0, 1)
-	ang := clamped*stairTurns*math.Pi*2 + offsetA
-	r := max(12.0, (1.0-clamped)*baseR*1.68+34.0+offsetR)
-	y := botY + 26.0 - clamped*(botY+26.0-(topY-24.0)) + offsetY
+	ang = clamped*stairTurns*math.Pi*2 + offsetA
+	r = max(12.0, (1.0-clamped)*baseR*1.68+34.0+offsetR)
+	y = botY + 26.0 - clamped*(botY+26.0-(topY-24.0)) + offsetY
+	return ang, r, y
+}
+
+func getStairPos(prog, offsetA, offsetR, offsetY float64) (float64, float64, float64) {
+	ang, r, y := stairCyl(prog, offsetA, offsetR, offsetY)
 	return math.Cos(ang) * r, y, math.Sin(ang) * r
 }
 
-func (s *treeScene) prepareSpiralGather(fromCurrent, withSound bool) {
+func (s *treeScene) driftBlend(t float64) float64 {
+	if s.gatherFresh {
+		return 1
+	}
+	tau := 0.6
+	if s.gatherFromTree {
+		tau = 0.3
+	}
+	return 1 - math.Exp(-max(0.0, t)/tau)
+}
+
+func (p *treeParticle) driftPos(cosO, sinO, blend float64) (x, y, z float64) {
+	ox := p.sx*cosO - p.sz*sinO
+	oz := p.sx*sinO + p.sz*cosO
+	return p.gStartX + (ox-p.gStartX)*blend, p.gStartY + (p.sy-p.gStartY)*blend, p.gStartZ + (oz-p.gStartZ)*blend
+}
+
+type gatherFrame struct {
+	t, waveS, alpha, blend, wobble float64
+	orbitCos, orbitSin             float64
+}
+
+func (s *treeScene) gatherFrameAt(t float64) gatherFrame {
+	gf := gatherFrame{t: t, waveS: gatherWaveAt(t), alpha: 1, blend: s.driftBlend(t), wobble: 1}
+	if s.gatherFresh {
+		gf.alpha = smoothStep01(t / 0.5)
+	}
+	if s.gatherFromTree {
+		gf.wobble = gf.blend
+	}
+	gf.orbitCos, gf.orbitSin = math.Cos(nebulaOrbitRate*t), math.Sin(nebulaOrbitRate*t)
+	return gf
+}
+
+func (p *treeParticle) gatherTo(gf *gatherFrame) {
+	p.visAlpha = gf.alpha
+	p.flightSpeed, p.heat, p.landFlash, p.landed = 0, 0, 0, false
+	if gf.t >= p.landT {
+		settleElapsed := gf.t - p.landT
+		p.landed = true
+		if settleElapsed < p.settleDur {
+			u := settleElapsed / p.settleDur
+			e := easeOutBack(u, 1.15)
+			ex, ey, ez := getStairPos(p.targetS, p.stairOffA, p.stairOffR, p.stairOffY)
+			p.x = ex + (p.tx-ex)*e
+			p.y = ey + (p.ty-ey)*e
+			p.z = ez + (p.tz-ez)*e
+			p.flightSpeed = (1 - u) * (1 - u) * (1 - u)
+		} else {
+			p.x, p.y, p.z = p.tx, p.ty, p.tz
+		}
+		if settleElapsed < 1.8 {
+			p.heat = math.Exp(-settleElapsed / 0.30)
+			p.landFlash = math.Exp(-settleElapsed / 0.15)
+		}
+		return
+	}
+	fx, fy, fz := p.driftPos(gf.orbitCos, gf.orbitSin, gf.blend)
+	if gf.t <= p.pullT0 {
+		p.x, p.y, p.z = fx, fy, fz
+		return
+	}
+	joinU := min(1.0, (gf.t-p.pullT0)/max(0.001, p.pullT1-p.pullT0))
+	eJoin := joinU * joinU * (3 - 2*joinU)
+	climbU := clampFloat((gf.waveS-p.joinS)/max(1e-9, p.targetS-p.joinS), 0, 1)
+	// Stagger progress along the helix. Equal progress collapses every
+	// airborne particle into one overexposed point at the wave front.
+	curS := p.climbProgress(p.joinS, climbU)
+	ha, hr, hy := stairCyl(curS, p.stairOffA, p.stairOffR, p.stairOffY)
+	ang := ha - p.swirl*(1-eJoin)
+	rad := math.Hypot(fx, fz)
+	rad += (hr - rad) * eJoin
+	p.x, p.y, p.z = math.Cos(ang)*rad, fy+(hy-fy)*eJoin, math.Sin(ang)*rad
+	p.flightSpeed = math.Sin(joinU * math.Pi * 0.5)
+	p.heat = eJoin
+}
+
+func (s *treeScene) prepareSpiralGather(fresh, withSound bool) {
+	s.gatherFresh = fresh
+	s.gatherFromTree = !fresh && !s.scattered
 	s.scattered = false
 	s.assembleTime = 0
-	s.gatherNebula = fromCurrent
 	s.starFlashed = false
+	s.lakeRinged = false
+	s.ignitePulse = 0
 	s.spiralSparkles = s.spiralSparkles[:0]
 
+	spreadR, spreadY, minPull := 1.0, 1.0, 0.12
+	if s.isWidget {
+		spreadR, spreadY = 0.55, 1.3
+	}
+	if s.gatherFromTree {
+		minPull = 0.4
+	}
 	for i := range s.treeParticles {
 		p := &s.treeParticles[i]
 		switch p.kind {
@@ -1469,23 +1593,37 @@ func (s *treeScene) prepareSpiralGather(fromCurrent, withSound bool) {
 		p.stairOffY = randRange(-10, 10)
 		p.settleDur = randRange(0.42, 0.62)
 		p.flightSpeed = 0
+		p.heat, p.landFlash, p.landed = 0, 0, false
 
-		if !fromCurrent {
-			sEntry := max(0.0, p.targetS-p.climbSpan)
-			p.x, p.y, p.z = getStairPos(sEntry, p.stairOffA, p.stairOffR, p.stairOffY)
-			p.fx, p.fy, p.fz = 0, 0, 0
-			p.fvx, p.fvy, p.fvz = 0, 0, 0
-			p.visAlpha = 0
+		if fresh || s.gatherFromTree {
 			sa := randRange(0, math.Pi*2)
-			sr := randRange(320, 820)
+			sr := randRange(320, 820) * spreadR
 			p.sx = math.Cos(sa) * sr
 			p.sz = math.Sin(sa) * sr
-			p.sy = randRange(-420, 420)
-		} else {
-			p.gStartX, p.gStartY, p.gStartZ = p.x+p.fx, p.y+p.fy, p.z+p.fz
+			p.sy = randRange(-420, 420) * spreadY
+		}
+		if fresh {
+			p.x, p.y, p.z = p.sx, p.sy, p.sz
 			p.fx, p.fy, p.fz = 0, 0, 0
-			p.fvx, p.fvy, p.fvz = 0, 0, 0
+			p.visAlpha = 0
+		} else {
 			p.visAlpha = 1
+		}
+		p.gStartX, p.gStartY, p.gStartZ = p.x+p.fx, p.y+p.fy, p.z+p.fz
+		p.fx, p.fy, p.fz = 0, 0, 0
+		p.fvx, p.fvy, p.fvz = 0, 0, 0
+
+		p.joinS = max(0.0, p.targetS-p.climbSpan*1.15)
+		p.landT = gatherTimeAt(p.targetS)
+		p.pullT0 = max(minPull, gatherTimeAt(p.joinS)-randRange(0.55, 0.9))
+		p.pullT1 = min(p.landT, max(gatherTimeAt(min(p.targetS, p.joinS+0.14)), p.pullT0+0.3))
+
+		orbit := nebulaOrbitRate * p.pullT0
+		fx, _, fz := p.driftPos(math.Cos(orbit), math.Sin(orbit), s.driftBlend(p.pullT0))
+		ha, _, _ := stairCyl(p.joinS, p.stairOffA, 0, 0)
+		p.swirl = math.Mod(ha-math.Atan2(fz, fx), 2*math.Pi)
+		for p.swirl < 0.3*math.Pi {
+			p.swirl += 2 * math.Pi
 		}
 	}
 
@@ -1493,9 +1631,9 @@ func (s *treeScene) prepareSpiralGather(fromCurrent, withSound bool) {
 	s.assemblePending = withSound
 }
 
-func (s *treeScene) replay(fromCurrent bool) {
+func (s *treeScene) replay() {
 	s.markInteraction()
-	s.prepareSpiralGather(fromCurrent, true)
+	s.prepareSpiralGather(false, true)
 }
 
 func (s *treeScene) resetView(silent bool) {
@@ -1676,7 +1814,7 @@ func (s *treeScene) finishGesture() {
 		pt := s.gesturePts[len(s.gesturePts)-1]
 		s.spawnSoftBloom(pt.x, pt.y)
 	case "circle":
-		s.replay(s.scattered)
+		s.replay()
 		if s.onToast != nil {
 			s.onToast("✦ 手势：画圈重播螺旋汇聚", false)
 		}
@@ -1701,7 +1839,7 @@ func (s *treeScene) finishGesture() {
 			s.onToast("✦ 手势上划：化作银河星云", false)
 		}
 	case "down":
-		s.replay(s.scattered)
+		s.replay()
 		if s.onToast != nil {
 			s.onToast("✦ 手势下划：螺旋盘旋复原", false)
 		}
@@ -1873,7 +2011,7 @@ func (s *treeScene) pushRibbonThread(idx int, color rgb3, opacity float64) {
 		return
 	}
 	p, prev := &s.treeParticles[idx], &s.treeParticles[idx-1]
-	if prev.kind != kindRibbon || prev.strand != p.strand || !prev.hasPrevProj ||
+	if prev.kind != kindRibbon || prev.strand != p.strand || !prev.hasPrevProj || !prev.landed ||
 		p.flightSpeed >= 0.05 || prev.flightSpeed >= 0.05 {
 		return
 	}
@@ -1993,6 +2131,10 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	if s.clickTopperPulse < 0.004 {
 		s.clickTopperPulse = 0
 	}
+	s.ignitePulse *= math.Exp(-2.4 * dt)
+	if s.ignitePulse < 0.004 {
+		s.ignitePulse = 0
+	}
 
 	if s.audio != nil {
 		mb := s.audio.MusicBeat()
@@ -2019,7 +2161,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				})
 			}
 			// 高音或重拍时从树顶伯利恒之星洒出一小簇金色星屑
-			if !s.paused && !s.scattered && s.assembleTime > stairClimbDur-0.1 && (mb.hasBass || mb.pitchNorm > 0.58) {
+			if !s.paused && !s.scattered && s.assembleTime > starIgnition && (mb.hasBass || mb.pitchNorm > 0.58) {
 				sparkN := 5
 				if s.isWidget {
 					sparkN = 3
@@ -2070,11 +2212,11 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 
 	// Pass 1: 主窗口夜空 + 帘幕极光 + 远景雪山 + 新月（GPU Shader 绘制；无 GPU 时回退到原生渐变）
 	if !s.isWidget {
-		if p.Accelerated() {
+		if s.forceShaders || p.Accelerated() {
 			s.skyVals.
 				Float(s.uTime, float32(s.time)).
 				Float(s.uEco, float32(eco)).
-				Float(s.uBeat, float32(s.musicGlow)).
+				Float(s.uBeat, float32(min(1.6, s.musicGlow+s.ignitePulse*1.1))).
 				Float(s.uHandEnergy, float32(s.hand.energy)).
 				Vec2(s.uHandPos, float32(s.hand.x), float32(s.hand.y)).
 				Vec3(s.uBgTop, vis.bgTop.r, vis.bgTop.g, vis.bgTop.b).
@@ -2196,11 +2338,17 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 
 	// 树身核心辉光 + 底座三层全息星环 + 八音盒光波 + 礼盒接地柔光
 	if !s.scattered {
+		formFade := smoothStep01(gatherWaveAt(s.assembleTime) * 1.25)
+		stageFade := 1.0
+		if s.gatherFresh {
+			stageFade = smoothStep01(s.assembleTime / 0.7)
+		}
+		igniteGlow := 1.0 + s.ignitePulse*0.9
 		// 仅在深底挂件模式下铺极淡暗晕；浅色/白底模式改用贴合圆锥轮廓的极柔主题色树冠内衬，饱满立体无灰污
 		if s.isWidget {
 			if !s.lightBgBoost {
 				if sx, sy, sc, _, _, ok := s.project(0, 36, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
-					s.pushQuad(float32(sx), float32(sy), float32(182*sc), float32(256*sc), vis.widgetShade, vis.widgetShadeA*0.28, spriteSoftDisc, 0, blendNormal)
+					s.pushQuad(float32(sx), float32(sy), float32(182*sc), float32(256*sc), vis.widgetShade, vis.widgetShadeA*0.28*float32(formFade), spriteSoftDisc, 0, blendNormal)
 				}
 			} else {
 				coneVeils := [4]struct{ y, rx, ry, a float64 }{
@@ -2211,7 +2359,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				}
 				for _, cv := range coneVeils {
 					if sx, sy, sc, _, _, ok := s.project(0, cv.y, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
-						s.pushQuad(float32(sx), float32(sy), float32(cv.rx*sc), float32(cv.ry*sc), vis.mist, float32(cv.a*(1-eco*0.2)), spriteSoftDisc, 0, glowMode)
+						s.pushQuad(float32(sx), float32(sy), float32(cv.rx*sc), float32(cv.ry*sc), vis.mist, float32(cv.a*formFade*(1-eco*0.2)), spriteSoftDisc, 0, glowMode)
 					}
 				}
 			}
@@ -2234,8 +2382,8 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			}
 			if sx, sy, sc, _, _, ok := s.project(0, l.y, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
 				rad := float32(l.r * sc * breathe)
-				s.pushQuad(float32(sx), float32(sy), rad, rad, vis.mist, float32(l.a*wBoost*beatBoost*(1-eco*0.18)), spriteSoftDisc, 0, glowMode)
-				s.pushQuad(float32(sx), float32(sy), rad*1.12, rad*1.12, vis.mist, float32(l.a*0.44*beatBoost*(1-eco*0.25)), spriteSoftDisc, 0, glowMode)
+				s.pushQuad(float32(sx), float32(sy), rad, rad, vis.mist, float32(l.a*wBoost*beatBoost*formFade*igniteGlow*(1-eco*0.18)), spriteSoftDisc, 0, glowMode)
+				s.pushQuad(float32(sx), float32(sy), rad*1.12, rad*1.12, vis.mist, float32(l.a*0.44*beatBoost*formFade*igniteGlow*(1-eco*0.25)), spriteSoftDisc, 0, glowMode)
 			}
 		}
 
@@ -2249,19 +2397,19 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			if s.isWidget {
 				discA, innerA, outerA = 0.28, 0.26, 0.18
 			}
-			s.pushQuad(float32(sx), float32(sy), baseRad, baseRad*float32(perspY), vis.ring, float32(discA*beatBoost*(1-eco*0.2)), spriteSoftDisc, 0, glowMode)
+			s.pushQuad(float32(sx), float32(sy), baseRad, baseRad*float32(perspY), vis.ring, float32(discA*beatBoost*stageFade*(0.5+0.5*formFade)*igniteGlow*(1-eco*0.2)), spriteSoftDisc, 0, glowMode)
 
 			innerR := float32(162 * sc * (0.98 + 0.02*math.Sin(s.time*1.8) + s.musicPulse*0.045))
-			s.pushQuad(float32(sx), float32(sy), innerR, innerR*float32(perspY), vis.ring, float32(innerA*beatBoost*(1-eco*0.25)), spriteRing, 0, glowMode)
+			s.pushQuad(float32(sx), float32(sy), innerR, innerR*float32(perspY), vis.ring, float32(innerA*beatBoost*stageFade*igniteGlow*(1-eco*0.25)), spriteRing, 0, glowMode)
 
 			if eco < 0.85 {
 				outerR := float32(250 * sc * (0.98 + 0.02*math.Cos(s.time*1.2) + s.musicPulse*0.03))
-				s.pushQuad(float32(sx), float32(sy), outerR, outerR*float32(perspY), vis.mist, float32(outerA*beatBoost*(1-eco*0.3)), spriteRing, 0, glowMode)
+				s.pushQuad(float32(sx), float32(sy), outerR, outerR*float32(perspY), vis.mist, float32(outerA*beatBoost*stageFade*igniteGlow*(1-eco*0.3)), spriteRing, 0, glowMode)
 			}
 
 			// 螺旋汇聚或开场期间：冰湖底座浮现透视压扁的双层旋转金色星芒法阵
-			if eco < 0.75 && s.assembleTime < stairClimbDur+1.2 {
-				mFade := 1.0 - smoothStep01((s.assembleTime-(stairClimbDur-0.4))/1.5)
+			if eco < 0.75 && s.assembleTime < starIgnition+1.4 {
+				mFade := smoothStep01((s.assembleTime-0.1)/0.6) * (1.0 - smoothStep01((s.assembleTime-(starIgnition-0.2))/1.5))
 				if mFade > 0.01 {
 					mRad := float32(265 * sc * (0.92 + 0.08*mFade))
 					s.pushQuad(float32(sx), float32(sy), mRad, mRad*float32(perspY), vis.star[1], float32(0.30*mFade), spriteMandala, float32(s.time*0.55), glowMode)
@@ -2284,7 +2432,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				s.pushQuad(float32(sx), float32(sy), wr, wr*float32(perspY), mw.color, float32(mw.alpha*(1-eco*0.22)), spriteRing, 0, glowMode)
 			}
 
-			giftFade := clampFloat((s.assembleTime-0.35)*0.9, 0, 1)
+			giftFade := clampFloat((s.assembleTime-gatherPrelude-0.35)*0.9, 0, 1)
 			if giftFade > 0.01 {
 				for g := range s.giftAnchors {
 					if eco > 0.85 && g%2 == 1 {
@@ -2362,9 +2510,9 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	}
 
 	// 螺旋汇聚拖尾微星尘
-	waveS := s.assembleTime / stairClimbDur
-	if !s.paused && !s.scattered && waveS >= 0 && waveS <= 1.03 {
-		headS := min(1.0, waveS)
+	gf := s.gatherFrameAt(s.assembleTime)
+	if !s.paused && !s.scattered && gf.t >= gatherPrelude && gf.t <= waveEndAt+0.08 {
+		headS := gf.waveS
 		emit := 8
 		if eco > 0.6 {
 			emit = 4
@@ -2392,6 +2540,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			continue
 		}
 		p.flightSpeed = 0
+		p.heat, p.landFlash, p.landed = 0, 0, false
 
 		if s.scattered {
 			p.visAlpha = 1
@@ -2408,70 +2557,8 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				p.y += dy * easeStep
 				p.flightSpeed = min(1.0, distXZ/260.0)
 			}
-		} else if !s.gatherNebula {
-			sStart := max(0.0, p.targetS-p.climbSpan)
-			if waveS < sStart {
-				p.visAlpha = 0
-				continue
-			} else if waveS < p.targetS {
-				climbU := (waveS - sStart) / max(0.001, p.targetS-sStart)
-				// Stagger progress along the helix. Equal progress collapses every
-				// airborne particle into one overexposed point at the wave front.
-				curS := p.climbProgress(sStart, climbU)
-				p.x, p.y, p.z = getStairPos(curS, p.stairOffA, p.stairOffR, p.stairOffY)
-				p.visAlpha = min(1.0, climbU*4.5)
-				p.flightSpeed = 1
-			} else {
-				settleElapsed := s.assembleTime - p.targetS*stairClimbDur
-				p.visAlpha = 1
-				if settleElapsed < p.settleDur {
-					u := settleElapsed / p.settleDur
-					e := 1.0 - math.Pow(1.0-u, 3)
-					ex, ey, ez := getStairPos(p.targetS, p.stairOffA, p.stairOffR, p.stairOffY)
-					p.x = ex + (p.tx-ex)*e
-					p.y = ey + (p.ty-ey)*e
-					p.z = ez + (p.tz-ez)*e
-					p.flightSpeed = 1.0 - e
-				} else {
-					p.x, p.y, p.z = p.tx, p.ty, p.tz
-				}
-			}
 		} else {
-			p.visAlpha = 1
-			sJoin := max(0.0, p.targetS-p.climbSpan*1.15)
-			sPull := max(0.0, sJoin-0.22)
-			if waveS < sPull {
-				if !s.paused {
-					pre := 0.006 * frameScale
-					cosP, sinP := math.Cos(pre), math.Sin(pre)
-					p.gStartX, p.gStartZ = p.gStartX*cosP-p.gStartZ*sinP, p.gStartX*sinP+p.gStartZ*cosP
-				}
-				p.x, p.y, p.z = p.gStartX, p.gStartY, p.gStartZ
-			} else if waveS < p.targetS {
-				joinDuration := min(p.targetS-sPull, sJoin-sPull+0.14)
-				joinU := min(1.0, (waveS-sPull)/max(0.001, joinDuration))
-				eJoin := 1.0 - math.Pow(1.0-joinU, 2.5)
-				climbU := clampFloat((waveS-sJoin)/max(0.001, p.targetS-sJoin), 0, 1)
-				curS := p.climbProgress(sJoin, climbU)
-				stx, sty, stz := getStairPos(curS, p.stairOffA, p.stairOffR, p.stairOffY)
-				p.x = p.gStartX + (stx-p.gStartX)*eJoin
-				p.y = p.gStartY + (sty-p.gStartY)*eJoin
-				p.z = p.gStartZ + (stz-p.gStartZ)*eJoin
-				p.flightSpeed = math.Sin(joinU * math.Pi * 0.5)
-			} else {
-				settleElapsed := s.assembleTime - p.targetS*stairClimbDur
-				if settleElapsed < p.settleDur {
-					u := settleElapsed / p.settleDur
-					e := 1.0 - math.Pow(1.0-u, 3)
-					ex, ey, ez := getStairPos(p.targetS, p.stairOffA, p.stairOffR, p.stairOffY)
-					p.x = ex + (p.tx-ex)*e
-					p.y = ey + (p.ty-ey)*e
-					p.z = ez + (p.tz-ez)*e
-					p.flightSpeed = 1.0 - e
-				} else {
-					p.x, p.y, p.z = p.tx, p.ty, p.tz
-				}
-			}
+			p.gatherTo(&gf)
 		}
 
 		driftBase := 1.45
@@ -2485,6 +2572,8 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		drift := driftBase * (1.0 - p.flightSpeed)
 		if s.scattered {
 			drift = 15.0
+		} else if !p.landed {
+			drift = max(driftBase, 15.0*gf.wobble) * (1.0 - p.flightSpeed)
 		}
 		// 施加连续手掌张开度微膨胀 + 3D 弹簧物理力场偏移
 		radMul := 1.0
@@ -2520,7 +2609,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 		}
 		s.renderIdx = append(s.renderIdx, idx)
 
-		if !s.scattered && eco < 0.5 && p.reflect && p.flightSpeed < 0.35 {
+		if !s.scattered && eco < 0.5 && p.reflect && p.landed && p.flightSpeed < 0.35 {
 			mirrorY := floorY + (floorY-py)*0.44
 			rippleX := px + math.Sin(s.time*2.4+py*0.04)*4.0
 			if rsx, rsy, rsc, _, _, rok := s.project(rippleX, mirrorY, pz, cosY, sinY, cosX, sinX, cx, cy, fov); rok {
@@ -2708,7 +2797,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 			sz *= 1 - 0.38*p.flightSpeed
 			a *= 1 - 0.78*p.flightSpeed
 		}
-		if !s.isWidget && !s.scattered && p.kind == kindRibbon {
+		if !s.isWidget && !s.scattered && p.landed && p.kind == kindRibbon {
 			// Fade the far side behind the canopy. Only join settled neighbours.
 			front := smoothStep01(0.5 - depthNorm*2)
 			a *= 0.22 + front*0.78
@@ -2741,7 +2830,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 
 	// 树身环绕星尘纱幔
 	if !s.scattered {
-		veilFade := clampFloat((s.assembleTime-0.8)*0.6, 0, 1)
+		veilFade := clampFloat((s.assembleTime-gatherPrelude-0.8)*0.6, 0, 1)
 		haloStep := 1
 		if eco > 0.75 {
 			haloStep = 3
@@ -2761,16 +2850,43 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	}
 
 	// 树顶伯利恒之星辉光（电影级变形镜头横向光晕 + 主十字星芒 + 对角反旋星芒）
-	if !s.scattered && s.assembleTime > stairClimbDur-0.15 {
+	if !s.scattered && s.assembleTime > waveEndAt-0.12 && s.assembleTime < starIgnition {
+		if sx, sy, sc, _, _, ok := s.project(0, topY-22, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
+			charge := smoothStep01((s.assembleTime - (waveEndAt - 0.12)) / (starIgnition - waveEndAt + 0.12))
+			reach := 150.0
+			if s.isWidget {
+				reach = 84.0
+			}
+			for k := 0; k < 2; k++ {
+				c := clampFloat(charge*1.4-float64(k)*0.4, 0, 1)
+				ringR := float32((reach*(1-c*c) + 9) * sc)
+				s.pushQuad(float32(sx), float32(sy), ringR, ringR, vis.star[1+k], float32(0.62*c), spriteRing, 0, glowMode)
+			}
+			coreR := float32((7 + 15*charge) * sc)
+			s.pushQuad(float32(sx), float32(sy), coreR, coreR, vis.star[0], float32(0.75*charge), spriteGlow, 0, glowMode)
+			s.pushQuad(float32(sx), float32(sy), coreR*float32(5.5-3.2*charge), coreR*0.55, vis.star[1], float32(0.5*charge), spriteAnamorphic, 0, glowMode)
+		}
+	}
+	if !s.scattered && s.assembleTime >= starIgnition {
 		if sx, sy, sc, _, _, ok := s.project(0, topY-22, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
 			// 螺旋盘旋复原高潮：主星点亮瞬间绽放金色法阵冲击波与星尘礼花
-			if !s.isWidget && !s.starFlashed && s.assembleTime >= starIgnition {
+			if !s.starFlashed {
 				s.starFlashed = true
-				s.clickTopperPulse = 1.30
-				s.spawnShockWave(sx, sy, 22, min(w, h)*0.40, 540, 0.88, 0.95, vis.star[1])
-				s.spawnSoftBloom(sx-ox, sy-oy)
+				s.ignitePulse = 1
+				s.clickTopperPulse = 1.0
+				if !s.isWidget {
+					s.clickTopperPulse = 1.30
+					s.spawnShockWave(sx, sy, 22, min(w, h)*0.40, 540, 0.88, 0.95, vis.star[1])
+					s.spawnSoftBloom(sx-ox, sy-oy)
+				}
 			}
-			fadeIn := smoothStep01((s.assembleTime - (stairClimbDur - 0.15)) / 0.16)
+			if !s.lakeRinged && s.assembleTime >= starIgnition+igniteSweepDur*0.85 {
+				s.lakeRinged = true
+				if s.assembleTime < starIgnition+igniteSweepDur+1.0 {
+					s.musicWaves = append(s.musicWaves, musicWave{radius: 70, maxR: 560, alpha: 1.1, color: vis.star[1]})
+				}
+			}
+			fadeIn := smoothStep01((s.assembleTime - starIgnition) / 0.10)
 			liveEnergy := s.musicPulse*0.32 + s.hoverGlow*0.18 + s.clickTopperPulse*0.28
 			pulse := 1.0 + math.Sin(s.time*2.4)*0.10 + liveEnergy
 			haloSz := float32(48 * sc * pulse)
@@ -2778,6 +2894,11 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				bloom := haloSz * 2.7
 				s.pushQuad(float32(sx), float32(sy), bloom, bloom, vis.ring, float32(0.47*fadeIn), spriteSoftDisc, 0, glowMode)
 				s.pushQuad(float32(sx), float32(sy), haloSz*0.34, haloSz*1.7, vis.star[2], float32(0.86*fadeIn), spriteFlare, 0, glowMode)
+				if s.ignitePulse > 0.02 {
+					burst := haloSz * float32(3.2+5.0*s.ignitePulse)
+					s.pushQuad(float32(sx), float32(sy), burst, burst, vis.star[2], float32(0.55*s.ignitePulse), spriteSoftDisc, 0, glowMode)
+					s.pushQuad(float32(sx), float32(sy), haloSz*float32(4.0+6.0*s.ignitePulse), haloSz*0.62, vis.star[1], float32(0.8*s.ignitePulse), spriteAnamorphic, 0, glowMode)
+				}
 			}
 
 			// 1) 柔和焦外光环衬底
@@ -2940,7 +3061,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 
 	// 单次 GPU Instanced Draw 渲染全部粒子与光晕！（无 GPU 时走轻量化圆点回退）
 	if len(s.instRects) > 0 {
-		if p.Accelerated() {
+		if s.forceShaders || p.Accelerated() {
 			particleShader.DrawInstances(p, shader.Instances{
 				Rects:  s.instRects,
 				Data:   s.instData,

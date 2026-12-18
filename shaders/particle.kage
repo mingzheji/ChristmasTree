@@ -31,7 +31,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 		mask := 1.0-smoothstep(sz.x*0.5-5.6, sz.x*0.5-4.4, q.x)
 		core := exp(-q.y*q.y*2.5)
 		glow := exp(-q.y*q.y*0.18)
-		return vec4((rgb*glow*0.54+mix(rgb,vec3(1.0),0.39)*core)*alpha*mask, 0.0)
+		return vec4((rgb*glow*0.54+mix(rgb,vec3(1.0),0.39)*core)*alpha*mask, 0.00002)
 	}
 
 	r := length(p)
@@ -281,7 +281,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 
 	if mode < 0.5 {
 		// 主窗口不透明夜空：预乘 SrcOver 当 A=0 时等价于精确 GPU 加法混合 (out = dst + outRGB)
-		return vec4(outRGB, 0.0)
+		return vec4(outRGB, 0.00002)
 	}
 	if mode < 1.5 {
 		// 深底透明桌面挂件（Windows DirectComposition 要求严格预乘 rgb <= a）
