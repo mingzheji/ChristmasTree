@@ -1,0 +1,37 @@
+package main
+
+var (
+	Gain   float
+	Reach  float
+	Dim    float
+	Flash  float
+	Center vec2
+	Tint   vec3
+	SkyTop vec3
+	SkyMid vec3
+)
+
+// 全屏后处理：读取已绘制画面的模糊副本叠加成泛光，并按 Dim 压暗四周、按 Flash 在树顶星周围提亮。
+// 输出 (glow, shade) 经预乘 SrcOver 得到 out = glow + dst*(1-shade)。
+func Fragment(dst vec4, pos vec2) vec4 {
+	sz := max(rectSize(), vec2(1.0))
+	uv := pos / sz
+	aspect := sz.x / sz.y
+	b := backdropSample(pos).rgb
+
+	// 只取高出夜空底色的那部分光，并限制在树身一带，避免把整片天空和两侧极光一起抬亮；
+	// 已经很亮的核心少加一些，让光晕落在轮廓外而不是把树身洗白
+	sky := mix(SkyTop, SkyMid, smoothstep(0.0, 0.61, uv.y))
+	light := max(b-sky*1.25-vec3(0.025), vec3(0.0))
+	peak := max(b.r, max(b.g, b.b))
+	axis := (uv.x - Center.x) * aspect / max(Reach, 0.05)
+	glow := light * Gain * exp(-axis*axis) / (1.0 + peak*1.6)
+
+	d := (uv - Center) * vec2(aspect, 1.0)
+	burst := Flash * exp(-dot(d, d)*3.4)
+	glow += (light*0.30 + Tint*0.06) * burst
+
+	edge := smoothstep(0.06, 0.62, length((uv-vec2(Center.x, 0.52))*vec2(aspect*0.62, 1.0)))
+	shade := clamp(Dim*(0.20+0.80*edge), 0.0, 0.85)
+	return vec4(glow*(1.0-shade*0.5), max(0.00002, shade))
+}

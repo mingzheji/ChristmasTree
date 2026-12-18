@@ -19,9 +19,13 @@ var skyShaderSrc string
 //go:embed shaders/particle.kage
 var particleShaderSrc string
 
+//go:embed shaders/post.kage
+var postShaderSrc string
+
 var (
 	skyShader      = shader.MustCompile(skyShaderSrc)
 	particleShader = shader.MustCompile(particleShaderSrc)
+	postShader     = shader.MustCompile(postShaderSrc)
 )
 
 const (
@@ -675,6 +679,16 @@ type treeScene struct {
 	uAurora3    shader.Uniform
 	uMoonCol    shader.Uniform
 
+	postVals    *shader.Values
+	uPostGain   shader.Uniform
+	uPostSkyTop shader.Uniform
+	uPostSkyMid shader.Uniform
+	uPostReach  shader.Uniform
+	uPostDim    shader.Uniform
+	uPostFlash  shader.Uniform
+	uPostCenter shader.Uniform
+	uPostTint   shader.Uniform
+
 	onToast       func(string, bool)
 	onZoomChange  func(float64)
 	onThemeChange func(int)
@@ -740,6 +754,15 @@ func newTreeScene(isWidget bool, initialTheme int, initialZoom float64, lightBgB
 		uAurora2:         skyShader.Uniform("Aurora2"),
 		uAurora3:         skyShader.Uniform("Aurora3"),
 		uMoonCol:         skyShader.Uniform("MoonCol"),
+		postVals:         postShader.NewValues(),
+		uPostGain:        postShader.Uniform("Gain"),
+		uPostSkyTop:      postShader.Uniform("SkyTop"),
+		uPostSkyMid:      postShader.Uniform("SkyMid"),
+		uPostReach:       postShader.Uniform("Reach"),
+		uPostDim:         postShader.Uniform("Dim"),
+		uPostFlash:       postShader.Uniform("Flash"),
+		uPostCenter:      postShader.Uniform("Center"),
+		uPostTint:        postShader.Uniform("Tint"),
 	}
 	if isWidget {
 		s.width, s.height = float64(widgetBaseWidth), float64(widgetBaseHeight)
@@ -1458,6 +1481,13 @@ func gatherWaveAt(t float64) float64 {
 
 func gatherTimeAt(waveS float64) float64 {
 	return gatherPrelude + stairClimbDur*math.Pow(clampFloat(waveS, 0, 1), 1/gatherWaveExp)
+}
+
+func gatherCharge(t float64) float64 {
+	if t >= starIgnition {
+		return 0
+	}
+	return smoothStep01((t - (waveEndAt - 0.12)) / (starIgnition - waveEndAt + 0.12))
 }
 
 func easeOutBack(u, overshoot float64) float64 {
@@ -2885,7 +2915,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 	// 树顶伯利恒之星辉光（电影级变形镜头横向光晕 + 主十字星芒 + 对角反旋星芒）
 	if !s.scattered && s.assembleTime > waveEndAt-0.12 && s.assembleTime < starIgnition {
 		if sx, sy, sc, _, _, ok := s.project(0, topY-22, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
-			charge := smoothStep01((s.assembleTime - (waveEndAt - 0.12)) / (starIgnition - waveEndAt + 0.12))
+			charge := gatherCharge(s.assembleTime)
 			reach := 150.0
 			if s.isWidget {
 				reach = 84.0
@@ -2929,7 +2959,7 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				s.pushQuad(float32(sx), float32(sy), haloSz*0.34, haloSz*1.7, vis.star[2], float32(0.86*fadeIn), spriteFlare, 0, glowMode)
 				if s.ignitePulse > 0.02 {
 					burst := haloSz * float32(3.2+5.0*s.ignitePulse)
-					s.pushQuad(float32(sx), float32(sy), burst, burst, vis.star[2], float32(0.55*s.ignitePulse), spriteSoftDisc, 0, glowMode)
+					s.pushQuadExtra(float32(sx), float32(sy), burst, burst, vis.star[2], float32(0.34*s.ignitePulse), spriteSoftDisc, 0, glowMode, 0.7)
 					s.pushQuad(float32(sx), float32(sy), haloSz*float32(4.0+6.0*s.ignitePulse), haloSz*0.62, vis.star[1], float32(0.8*s.ignitePulse), spriteAnamorphic, 0, glowMode)
 				}
 			}
@@ -3112,6 +3142,34 @@ func (s *treeScene) draw(p *ui.Painter, r ui.Rect) {
 				)
 				p.Fill(rc, col, rc.W*0.5)
 			}
+		}
+	}
+
+	// 主窗口全屏泛光：读取模糊后的画面叠加，蓄力时压暗四周，点亮瞬间在树顶星周围提亮
+	if !s.isWidget && (s.forceShaders || p.Accelerated()) {
+		gain, dim := 0.85*(1-eco*0.7), 0.0
+		if !s.scattered {
+			if s.assembleTime < starIgnition {
+				dim = 0.14*smoothStep01(gatherWaveAt(s.assembleTime)) + 0.34*gatherCharge(s.assembleTime)
+			} else {
+				dim = 0.48 * math.Exp(-(s.assembleTime-starIgnition)/0.22)
+			}
+		}
+		if gain > 0.02 || dim > 0.004 || s.ignitePulse > 0.004 {
+			starX, starY := 0.5, 0.2
+			if sx, sy, _, _, _, ok := s.project(0, topY-22, 0, cosY, sinY, cosX, sinX, cx, cy, fov); ok {
+				starX, starY = (sx-ox)/w, (sy-oy)/h
+			}
+			s.postVals.
+				Float(s.uPostGain, float32(gain)).
+				Float(s.uPostReach, float32(0.46*s.zoom/0.76)).
+				Float(s.uPostDim, float32(dim)).
+				Float(s.uPostFlash, float32(s.ignitePulse)).
+				Vec2(s.uPostCenter, float32(starX), float32(starY)).
+				Vec3(s.uPostTint, vis.star[2].r, vis.star[2].g, vis.star[2].b).
+				Vec3(s.uPostSkyTop, vis.bgTop.r, vis.bgTop.g, vis.bgTop.b).
+				Vec3(s.uPostSkyMid, vis.bgMid.r, vis.bgMid.g, vis.bgMid.b)
+			postShader.Draw(p, r, shader.Options{Values: s.postVals, BackdropBlur: 18})
 		}
 	}
 

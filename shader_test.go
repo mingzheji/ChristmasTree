@@ -23,6 +23,9 @@ func TestShadersAndAudioCompile(t *testing.T) {
 	if _, err := shader.Compile(particleShaderSrc); err != nil {
 		t.Fatalf("particle.kage compile failed: %v", err)
 	}
+	if _, err := shader.Compile(postShaderSrc); err != nil {
+		t.Fatalf("post.kage compile failed: %v", err)
+	}
 	if snd := synthAssembleSound(); snd == nil {
 		t.Fatal("synthAssembleSound returned nil")
 	}
